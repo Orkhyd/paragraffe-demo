@@ -1,0 +1,39 @@
+{
+  "name": "paragraffe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run scripts/dev.ts",
+    "dev:server": "bun --watch src/server/index.ts --dev",
+    "dev:web": "bunx vite",
+    "build": "bunx vite build",
+    "demo:build": "bunx vite build --config vite.demo.config.ts",
+    "demo:preview": "bunx vite preview --config vite.demo.config.ts",
+    "start": "bun run src/server/index.ts",
+    "lint": "bunx biome check .",
+    "typecheck": "bunx tsc --noEmit",
+    "test": "bun test",
+    "verify": "bun run scripts/verify.ts",
+    "verify:fast": "bun run scripts/verify.ts --fast",
+    "verify:full": "bun run scripts/verify.ts --full"
+  },
+  "dependencies": {
+    "lucide-react": "^1.93.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/bun": "^1.4.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/sql.js": "^1.16.1",
+    "@vitejs/plugin-react": "^6.3.1",
+    "sql.js": "1.16.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}
