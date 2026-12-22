@@ -39,13 +39,19 @@ export function speechWav(seconds = 2): Uint8Array<ArrayBuffer> {
   return encodeWav(speechSamples([seconds, true]));
 }
 
-export function azurePayload(words: readonly FakeWord[], scores: Record<string, number> = {}) {
+export function azurePayload(
+  words: readonly FakeWord[],
+  scores: Record<string, number> = {},
+  display?: string,
+) {
   return {
     RecognitionStatus: "Success",
+    ...(display !== undefined ? { DisplayText: display } : {}),
     Offset: 1_000_000,
     Duration: Math.max(20_000_000, words.length * 3_000_000),
     NBest: [
       {
+        ...(display !== undefined ? { Display: display } : {}),
         AccuracyScore: 74,
         FluencyScore: 86,
         CompletenessScore: 100,
@@ -76,7 +82,8 @@ export function spokenWords(text: string, score = 95): FakeWord[] {
 }
 
 export interface ReadingFields {
-  paragraph?: string;
+  mode?: string;
+  paragraph?: string | null;
   accent?: string;
   audio?: Uint8Array<ArrayBuffer> | null;
   drillId?: string;
@@ -91,10 +98,12 @@ export function readingRequest({
   ...fields
 }: ReadingFields = {}): Request {
   const form = new FormData();
-  form.set("paragraph", paragraph);
+  if (paragraph !== null) form.set("paragraph", paragraph);
   form.set("accent", accent);
   if (audio) form.set("audio", new File([audio], "reading.wav", { type: "audio/wav" }));
-  for (const [name, value] of Object.entries(fields)) form.set(name, value);
+  for (const [name, value] of Object.entries(fields)) {
+    if (value !== undefined) form.set(name, value);
+  }
   return new Request("http://localhost/api/readings", { method: "POST", body: form });
 }
 

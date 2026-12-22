@@ -2,6 +2,8 @@ export type Accent = "en-US" | "en-GB";
 
 export type EngineMode = "azure" | "demo";
 
+export type ReadingMode = "scripted" | "open";
+
 export type ScoreBand = "strong" | "work" | "missed";
 
 export type WordMark = "strong" | "work" | "missed" | "omitted" | "added";
@@ -33,7 +35,7 @@ export interface WordAssessment {
 export interface ReadingScores {
   accuracy: number;
   fluency: number;
-  completeness: number;
+  completeness: number | null;
   prosody: number | null;
 }
 
@@ -45,6 +47,7 @@ export interface TooLittleSpeechInfo {
 export interface ReadingResult {
   id: string;
   createdAt: string;
+  mode: ReadingMode;
   drillId: string | null;
   title: string;
   paragraph: string;
@@ -120,6 +123,7 @@ export interface ConfigResponse {
   engine: EngineMode;
   azureConfigured: boolean;
   llmConfigured: boolean;
+  astraConfigured: boolean;
   maxWords: number;
   defaultAccent: Accent;
 }

@@ -3,16 +3,17 @@ import type { WordAssessment } from "../../shared/types";
 import { fitLevels, levelToHeight } from "../audio/levels";
 import type { Player } from "../audio/player";
 import type { Recorder } from "../audio/recorder";
-import { wordAt } from "../audio/timeline";
+import { hasAudio, wordAt } from "../audio/timeline";
 import { REDUCED_MOTION, useMediaQuery } from "../hooks/useMediaQuery";
 import { formatClock } from "../lib/format";
+import { isMarked } from "../lib/reading";
 import { useStore } from "../lib/store";
 
-const BAR_WIDTH = 2;
-const BAR_STEP = 4;
+const BAR_WIDTH = 3;
+const BAR_STEP = 6;
 const STRIP_FILL = 0.9;
 
-export type WaveformMode = "idle" | "recording" | "scoring" | "reviewing";
+export type WaveformMode = "recording" | "scoring" | "reviewing";
 
 interface WaveformProps {
   mode: WaveformMode;
@@ -51,13 +52,10 @@ function countBars(width: number): number {
 }
 
 function drawBar({ context, height }: Strip, left: number, level: number) {
-  const barHeight = Math.max(1, levelToHeight(level) * height * STRIP_FILL);
-  context.fillRect(left, (height - barHeight) / 2, BAR_WIDTH, barHeight);
-}
-
-function drawIdle(strip: Strip) {
-  strip.context.fillStyle = strip.color("--rule");
-  strip.context.fillRect(0, Math.floor(strip.height / 2), strip.width, 1);
+  const barHeight = Math.max(BAR_WIDTH, levelToHeight(level) * height * STRIP_FILL);
+  context.beginPath();
+  context.roundRect(left, (height - barHeight) / 2, BAR_WIDTH, barHeight, BAR_WIDTH / 2);
+  context.fill();
 }
 
 function drawRecording(strip: Strip, levels: readonly number[], fillsFromLeft: boolean) {
@@ -76,15 +74,38 @@ function drawRecording(strip: Strip, levels: readonly number[], fillsFromLeft: b
   }
 }
 
-function drawRecorded(strip: Strip, peaks: readonly number[], progress: number) {
+function drawRecorded(
+  strip: Strip,
+  peaks: readonly number[],
+  progress: number | null,
+  marks: readonly (string | null)[],
+) {
   const bars = fitLevels(peaks.length > 0 ? peaks : [0], countBars(strip.width));
-  const played = strip.color("--accent");
-  const rest = strip.color("--rule-control");
+  const rest = strip.color("--wave");
   for (const [bar, level] of bars.entries()) {
-    const left = bar * BAR_STEP;
-    strip.context.fillStyle = left + BAR_WIDTH <= progress * strip.width ? played : rest;
-    drawBar(strip, left, level);
+    strip.context.fillStyle = strip.color(marks[bar] ?? "") || rest;
+    drawBar(strip, bar * BAR_STEP, level);
   }
+  if (progress === null) return;
+  const head = Math.min(strip.width - BAR_WIDTH, Math.max(0, progress * strip.width));
+  strip.context.fillStyle = strip.color("--ink");
+  strip.context.fillRect(head, 0, BAR_WIDTH, strip.height);
+}
+
+function colorsOfBars(
+  words: readonly WordAssessment[],
+  count: number,
+  durationMs: number,
+): (string | null)[] {
+  const colors: (string | null)[] = Array(count).fill(null);
+  if (durationMs <= 0) return colors;
+  for (const word of words) {
+    if (!isMarked(word) || !hasAudio(word)) continue;
+    const first = Math.floor((word.offsetMs / durationMs) * count);
+    const last = Math.ceil(((word.offsetMs + word.durationMs) / durationMs) * count);
+    colors.fill(`--${word.mark}`, first, Math.max(first + 1, last));
+  }
+  return colors;
 }
 
 export function Waveform({ mode, peaks, recorder, player, words }: WaveformProps) {
@@ -97,14 +118,14 @@ export function Waveform({ mode, peaks, recorder, player, words }: WaveformProps
     const draw = () => {
       const strip = prepareStrip(canvas);
       if (!strip) return;
-      if (mode === "idle") drawIdle(strip);
       if (mode === "recording") {
         drawRecording(strip, recorder.capture.get().levels, prefersReducedMotion);
       }
-      if (mode === "scoring") drawRecorded(strip, peaks, 0);
+      if (mode === "scoring") drawRecorded(strip, peaks, null, []);
       if (mode === "reviewing") {
         const { positionMs, durationMs } = player.state.get();
-        drawRecorded(strip, peaks, durationMs > 0 ? positionMs / durationMs : 0);
+        const marks = colorsOfBars(words, countBars(strip.width), durationMs);
+        drawRecorded(strip, peaks, durationMs > 0 ? positionMs / durationMs : 0, marks);
       }
     };
     draw();
@@ -117,7 +138,7 @@ export function Waveform({ mode, peaks, recorder, player, words }: WaveformProps
       stopRecorder?.();
       stopPlayer?.();
     };
-  }, [mode, peaks, player, prefersReducedMotion, recorder]);
+  }, [mode, peaks, player, prefersReducedMotion, recorder, words]);
 
   const canvas = <canvas ref={canvasRef} className="waveform-canvas" />;
   return mode === "reviewing" ? (
@@ -125,7 +146,9 @@ export function Waveform({ mode, peaks, recorder, player, words }: WaveformProps
       {canvas}
     </PositionSlider>
   ) : (
-    <div className="waveform">{canvas}</div>
+    <div className="waveform" data-live={mode}>
+      {canvas}
+    </div>
   );
 }
 

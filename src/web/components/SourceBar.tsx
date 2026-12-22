@@ -1,144 +1,86 @@
 import { countWords } from "../../shared/scoring";
-import type { Accent, Drill } from "../../shared/types";
+import type { Accent, Drill, ReadingResult } from "../../shared/types";
 import { pluralize } from "../lib/format";
-import type { IpaDisplay } from "../lib/reading";
-import { OWN_TEXT_TITLE, type Source } from "../lib/studioState";
+import { OPEN_READING_TITLE, OWN_TEXT_TITLE, type Source } from "../lib/studioState";
+import { summarizeReading } from "../lib/summary";
 import { DrillPicker } from "./DrillPicker";
-import { RadioGroup, type RadioOption } from "./RadioGroup";
-
-const IPA_OPTIONS: readonly RadioOption<IpaDisplay>[] = [
-  { value: "marked", label: "Marked", description: "Marked words" },
-  { value: "all", label: "All", description: "All words" },
-  { value: "off", label: "Off" },
-];
 
 interface SourceBarProps {
-  source: Source | null;
+  source: Source;
+  reading: ReadingResult | null;
   drills: readonly Drill[];
   accent: Accent;
   isBusy: boolean;
+  isEditing: boolean;
+  hasIpa: boolean;
+  sampleNotice: React.ReactNode;
   onChooseDrill: (drill: Drill) => void;
-  ipaDisplay: IpaDisplay | null;
-  onIpaDisplayChange: (display: IpaDisplay) => void;
-  draft: string | null;
-  maxWords: number;
+  onChooseOpen: () => void;
   onEdit: () => void;
-  onUseText: () => void;
-  onCancelEdit: () => void;
+  onIpaChange: (shown: boolean) => void;
+}
+
+export function titleOf(source: Source): string {
+  if (source.drillId) return source.title;
+  return source.mode === "open" ? OPEN_READING_TITLE : OWN_TEXT_TITLE;
 }
 
 export function SourceBar({
   source,
+  reading,
   drills,
   accent,
   isBusy,
+  isEditing,
+  hasIpa,
+  sampleNotice,
   onChooseDrill,
-  ipaDisplay,
-  onIpaDisplayChange,
-  draft,
-  maxWords,
+  onChooseOpen,
   onEdit,
-  onUseText,
-  onCancelEdit,
+  onIpaChange,
 }: SourceBarProps) {
-  const drill = drills.find(({ id }) => id === source?.drillId);
-  const isEditing = draft !== null;
-  const title = source?.drillId ? source.title : source ? OWN_TEXT_TITLE : "Drills";
+  const paragraph = reading?.paragraph ?? source.paragraph;
+  const isWaitingForSpeech = source.mode === "open" && paragraph === "";
+  const description = reading
+    ? summarizeReading(reading)
+    : isWaitingForSpeech
+      ? "No text needed. Say anything you like."
+      : `${pluralize(countWords(paragraph), "word")} to read aloud.`;
 
   return (
-    <div className="source-bar">
-      <DrillPicker
-        drills={drills}
-        currentId={source?.drillId ?? null}
-        title={title}
-        accent={accent}
-        disabled={isBusy || isEditing}
-        onChoose={onChooseDrill}
-      />
+    <div className="source">
       {isEditing ? (
-        <DraftControls
-          draft={draft}
-          maxWords={maxWords}
-          onUseText={onUseText}
-          onCancelEdit={onCancelEdit}
-        />
+        <h1 className="reading-title">{OWN_TEXT_TITLE}</h1>
       ) : (
-        <>
-          {source && (
-            <p className="source-meta">
-              {pluralize(countWords(source.paragraph), "word")}
-              {drill && drill.targetSounds.length > 0 && (
-                <span className="target-sounds">
-                  <span className="sr-only">Target sounds: </span>
-                  {drill.targetSounds.map((sound) => (
-                    <span key={sound} className="ipa">
-                      {sound}
-                    </span>
-                  ))}
-                </span>
-              )}
-            </p>
-          )}
-          <div className="source-actions">
-            {ipaDisplay && (
-              <div className="ipa-control">
-                <span aria-hidden="true">Show IPA</span>
-                <RadioGroup
-                  label="Show IPA"
-                  options={IPA_OPTIONS}
-                  value={ipaDisplay}
-                  onChange={onIpaDisplayChange}
-                  className="ipa-switch"
-                  optionClassName="ipa-option"
-                  disabled={isBusy}
-                />
-              </div>
-            )}
+        <DrillPicker
+          drills={drills}
+          currentId={source.drillId}
+          isOpen={source.mode === "open"}
+          title={titleOf(source)}
+          accent={accent}
+          disabled={isBusy}
+          onChoose={onChooseDrill}
+          onChooseOpen={onChooseOpen}
+          onEdit={onEdit}
+        />
+      )}
+      {!isEditing && (
+        <div className="source-line">
+          <p className="summary">
+            {description} {sampleNotice}
+          </p>
+          {reading && (
             <button
               type="button"
-              className="button button-quiet"
-              disabled={isBusy || !source}
-              onClick={onEdit}
+              className="ipa-toggle"
+              aria-pressed={hasIpa}
+              onClick={() => onIpaChange(!hasIpa)}
             >
-              Paste your own text
+              Show IPA
             </button>
-          </div>
-        </>
+          )}
+        </div>
       )}
     </div>
-  );
-}
-
-interface DraftControlsProps {
-  draft: string;
-  maxWords: number;
-  onUseText: () => void;
-  onCancelEdit: () => void;
-}
-
-function DraftControls({ draft, maxWords, onUseText, onCancelEdit }: DraftControlsProps) {
-  const count = countWords(draft);
-  const excess = count - maxWords;
-  return (
-    <>
-      <p className="draft-count" data-over={excess > 0 || undefined}>
-        {excess > 0
-          ? `${pluralize(count, "word")}, ${excess} over the limit of ${maxWords}`
-          : `${count} of ${pluralize(maxWords, "word")}`}
-      </p>
-      <div className="source-actions">
-        <button
-          type="button"
-          className="button"
-          disabled={count === 0 || excess > 0}
-          onClick={onUseText}
-        >
-          Use this text
-        </button>
-        <button type="button" className="button button-quiet" onClick={onCancelEdit}>
-          Cancel
-        </button>
-      </div>
-    </>
   );
 }

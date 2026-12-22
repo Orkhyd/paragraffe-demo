@@ -7,6 +7,7 @@ import type {
 import { pronounceToken, type ReferenceToken } from "./align";
 
 export interface SpeechAssessment {
+  paragraph?: string;
   words: WordAssessment[];
   scores: ReadingScores;
   tooLittleSpeech: TooLittleSpeechInfo | null;

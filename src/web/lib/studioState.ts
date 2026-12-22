@@ -1,8 +1,15 @@
-import type { Accent, Drill, ReadingResult, TooLittleSpeechInfo } from "../../shared/types";
+import type {
+  Accent,
+  Drill,
+  ReadingMode,
+  ReadingResult,
+  TooLittleSpeechInfo,
+} from "../../shared/types";
 import type { MicrophoneProblem, Recording } from "../audio/recorder";
 import { titleFromText, weakestWord } from "./reading";
 
 export interface Source {
+  mode: ReadingMode;
   drillId: string | null;
   title: string;
   paragraph: string;
@@ -43,6 +50,7 @@ export type StudioAction =
   | { type: "marks-settled" };
 
 export const OWN_TEXT_TITLE = "Your own text";
+export const OPEN_READING_TITLE = "Open reading";
 
 export function createStudioState(accent: Accent): StudioState {
   return {
@@ -58,11 +66,15 @@ export function createStudioState(accent: Accent): StudioState {
 }
 
 export function sourceFromDrill({ id, title, paragraph }: Drill): Source {
-  return { drillId: id, title, paragraph };
+  return { mode: "scripted", drillId: id, title, paragraph };
 }
 
 export function sourceFromText(paragraph: string): Source {
-  return { drillId: null, title: titleFromText(paragraph), paragraph };
+  return { mode: "scripted", drillId: null, title: titleFromText(paragraph), paragraph };
+}
+
+export function sourceForOpenReading(): Source {
+  return { mode: "open", drillId: null, title: OPEN_READING_TITLE, paragraph: "" };
 }
 
 export function visibleReading({ accent, phase, reading }: StudioState): ReadingResult | null {
@@ -91,6 +103,10 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
     case "capture-started":
       return {
         ...state,
+        source:
+          state.source?.mode === "open"
+            ? { ...state.source, paragraph: "", title: OPEN_READING_TITLE }
+            : state.source,
         phase: "recording",
         recording: null,
         reading: null,
@@ -115,6 +131,15 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
       }
       return {
         ...state,
+        source:
+          reading.mode === "open"
+            ? {
+                mode: "open",
+                drillId: null,
+                title: OPEN_READING_TITLE,
+                paragraph: reading.paragraph,
+              }
+            : state.source,
         phase: "ready",
         reading,
         fresh: true,
@@ -125,16 +150,16 @@ export function studioReducer(state: StudioState, action: StudioAction): StudioS
       return { ...state, phase: "ready", problem: action.problem };
     case "reading-opened": {
       const { reading } = action;
-      const { drillId, title, paragraph, accent } = reading;
+      const { mode, drillId, title, paragraph, accent } = reading;
       return {
         ...createStudioState(accent),
-        source: { drillId, title, paragraph },
+        source: { mode, drillId, title, paragraph },
         reading,
         selected: firstSelection(reading, accent),
       };
     }
     case "word-selected":
-      return { ...state, selected: action.index };
+      return state.selected === action.index ? state : { ...state, selected: action.index };
     case "marks-settled":
       return { ...state, fresh: false };
   }

@@ -11,7 +11,7 @@ import { buildLedger } from "../src/server/ledger/analytics";
 import { extractSamples } from "../src/server/ledger/sounds";
 import { createDemoReading, readForm } from "../src/server/readings/create";
 import { decodeWav } from "../src/server/speech/wav";
-import { MAX_PARAGRAPH_WORDS } from "../src/shared/scoring";
+import { countWords, MAX_PARAGRAPH_WORDS } from "../src/shared/scoring";
 import type { ConfigResponse } from "../src/shared/types";
 import type { DemoHandler } from "./kit/fetch-bridge.ts";
 import type { Database } from "./kit/sqlite.ts";
@@ -21,6 +21,7 @@ const CONFIG: ConfigResponse = {
   engine: "demo",
   azureConfigured: false,
   llmConfigured: false,
+  astraConfigured: false,
   maxWords: MAX_PARAGRAPH_WORDS,
   defaultAccent: "en-US",
 };
@@ -58,7 +59,7 @@ async function saveReading(
   const result = createDemoReading(form, samples, now);
   queries.insert({
     result,
-    wordCount: form.wordCount,
+    wordCount: countWords(result.paragraph),
     samples: extractSamples(result.words),
   });
   recordings.set(result.id, form.audio);

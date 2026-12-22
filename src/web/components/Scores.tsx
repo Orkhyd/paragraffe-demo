@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import { scoreToBand } from "../../shared/scoring";
-import type { Accent, PhonemeAssessment, ReadingScores } from "../../shared/types";
+import type { Accent, ReadingResult, ReadingScores } from "../../shared/types";
 
 const QUARTET = [
   { key: "accuracy", label: "Accuracy" },
@@ -9,88 +9,50 @@ const QUARTET = [
   { key: "prosody", label: "Prosody" },
 ] as const;
 
-export function ScoreBar({ score }: { score: number | null }) {
+export function ScoreBar({ score }: { score: number }) {
   return (
-    <div
-      className="score-bar"
-      aria-hidden="true"
-      style={{ "--score": score ?? 0 } as CSSProperties}
-    >
-      {score !== null && <span />}
-    </div>
+    <span className="score-bar" aria-hidden="true" style={{ "--score": score } as CSSProperties}>
+      <span />
+    </span>
   );
 }
 
-interface QuartetProps {
-  scores: ReadingScores | null;
-  accent: Accent;
+function reasonUnscored(key: keyof ReadingScores, accent: Accent): string {
+  if (key === "prosody" && accent === "en-GB") return "Not scored for British English";
+  if (key === "completeness") return "Not scored without a text";
+  return "Not scored";
 }
 
-export function Quartet({ scores, accent }: QuartetProps) {
+export function Results({ reading }: { reading: ReadingResult }) {
+  const { accent, editorNote, isDemo, scores } = reading;
   return (
-    <ul>
-      {QUARTET.map(({ key, label }) => {
-        const raw = scores?.[key] ?? null;
-        const score = raw === null ? null : Math.round(raw);
-        const isUnscored = scores !== null && score === null;
-        return (
-          <li
-            key={key}
-            className="score-row"
-            data-band={score === null ? undefined : scoreToBand(score)}
-          >
-            <span>{label}</span>
-            {isUnscored ? (
-              <span className="unscored">
-                {accent === "en-GB" ? "Not scored for en-GB" : "Not scored"}
-              </span>
-            ) : (
-              <>
-                <ScoreBar score={score} />
-                <span className="score">{score}</span>
-              </>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-interface PhonemeRowsProps {
-  phonemes: readonly PhonemeAssessment[];
-  accent: Accent;
-}
-
-export function PhonemeRows({ phonemes, accent }: PhonemeRowsProps) {
-  const hasHeardColumn = accent === "en-US";
-  const rows = phonemes.map((phoneme, position) => ({ ...phoneme, position }));
-  return (
-    <ul>
-      {rows.map(({ symbol, heard, position, score: raw }) => {
-        const score = Math.round(raw);
-        return (
-          <li
-            key={position}
-            className="score-row phoneme-row"
-            data-band={scoreToBand(score)}
-            data-heard={hasHeardColumn || undefined}
-          >
-            <span className="phoneme">{symbol}</span>
-            <ScoreBar score={score} />
-            <span className="score">{score}</span>
-            {hasHeardColumn && (
-              <span className="heard">
-                {heard && heard !== symbol && (
-                  <>
-                    heard <span className="ipa">{heard}</span>
-                  </>
-                )}
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <section className="results" aria-label={isDemo ? "Sample reading" : "This reading"}>
+      <dl className="quartet">
+        {QUARTET.map(({ key, label }) => {
+          const raw = scores[key];
+          const score = raw === null ? null : Math.round(raw);
+          return (
+            <div key={key} data-band={score === null ? undefined : scoreToBand(score)}>
+              <dt>{label}</dt>
+              {score === null ? (
+                <dd className="unscored">{reasonUnscored(key, accent)}</dd>
+              ) : (
+                <dd>
+                  <span className="score">{score}</span>
+                  <ScoreBar score={score} />
+                </dd>
+              )}
+            </div>
+          );
+        })}
+      </dl>
+      {editorNote && (
+        <div className="editor-note">
+          <h2>Editor's note</h2>
+          <p>{editorNote}</p>
+          <p className="caption">Written by an AI model</p>
+        </div>
+      )}
+    </section>
   );
 }

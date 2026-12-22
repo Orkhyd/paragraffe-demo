@@ -1,16 +1,14 @@
-@media (min-width: 60rem) {
-  body:has(.studio) {
-    display: flex;
-    flex-direction: column;
-    height: 100dvh;
-  }
+body:has(.studio) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
 
-  body:has(.studio) #root {
-    flex: 1;
-    min-height: 0;
-  }
+body:has(.studio) #root {
+  flex: 1;
+  min-height: 0;
+}
 
-  body:has(.studio) .studio {
-    height: 100%;
-  }
+body:has(.studio) .studio {
+  height: 100%;
 }

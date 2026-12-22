@@ -1,6 +1,6 @@
 import { normalizeIpa } from "../../shared/scoring";
+import { SOUND_EXAMPLES, stressedVowelIndex } from "../../shared/sounds";
 import type { PhonemeExample, TrapFamilyId, WordAssessment } from "../../shared/types";
-import { stressedVowelIndex } from "../speech/phonology";
 
 export interface TrackedSound {
   key: string;
@@ -22,30 +22,29 @@ function track(
   trapFamily: TrapFamilyId,
   rawSymbol: string,
   recommendedDrillId: string,
-  ...examples: [word: string, highlight: string][]
 ): TrackedSound {
   const symbol = normalizeIpa(rawSymbol);
   return {
     key: `${trapFamily}:${symbol}`,
     symbol,
     trapFamily,
-    examples: examples.map(([word, highlight]) => ({ word, highlight })),
+    examples: [...(SOUND_EXAMPLES[symbol] ?? [])],
     recommendedDrillId,
   };
 }
 
 export const TRACKED_SOUNDS: readonly TrackedSound[] = [
-  track("th", "θ", "house-on-the-hill", ["thought", "th"], ["south", "th"]),
-  track("th", "ð", "thirty-three-things", ["together", "th"], ["brother", "th"]),
-  track("h", "h", "half-past-eight", ["house", "h"], ["behind", "h"]),
-  track("i-vowel", "ɪ", "sheep-on-the-evening-ship", ["ship", "i"], ["window", "i"]),
-  track("i-vowel", "iː", "seat-by-the-window", ["sheep", "ee"], ["leave", "ea"]),
-  track("stress", "ˈ", "photographers-hotel", ["hotel", "tel"], ["develop", "vel"]),
-  track("ed", "t", "what-the-gardener-finished", ["walked", "ed"], ["stopped", "ed"]),
-  track("ed", "d", "what-the-gardener-finished", ["cleaned", "ed"], ["pulled", "ed"]),
-  track("ed", "ɪd", "what-the-gardener-finished", ["wanted", "ed"], ["crowded", "ed"]),
-  track("r", "ɹ", "road-to-the-river", ["road", "r"], ["bread", "r"]),
-  track("dark-l", "ɫ", "still-cold-world", ["still", "ll"], ["world", "l"]),
+  track("th", "θ", "house-on-the-hill"),
+  track("th", "ð", "thirty-three-things"),
+  track("h", "h", "half-past-eight"),
+  track("i-vowel", "ɪ", "sheep-on-the-evening-ship"),
+  track("i-vowel", "iː", "seat-by-the-window"),
+  track("stress", "ˈ", "photographers-hotel"),
+  track("ed", "t", "what-the-gardener-finished"),
+  track("ed", "d", "what-the-gardener-finished"),
+  track("ed", "ɪd", "what-the-gardener-finished"),
+  track("r", "ɹ", "road-to-the-river"),
+  track("dark-l", "ɫ", "still-cold-world"),
 ];
 
 const SOUND_BY_KEY = new Map(TRACKED_SOUNDS.map((sound) => [sound.key, sound]));

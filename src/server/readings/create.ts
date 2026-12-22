@@ -5,7 +5,7 @@ import {
   MAX_AUDIO_BYTES,
   MAX_PARAGRAPH_WORDS,
 } from "../../shared/scoring";
-import type { Accent, EngineMode, ReadingResult } from "../../shared/types";
+import type { Accent, EngineMode, ReadingMode, ReadingResult } from "../../shared/types";
 import { writeEditorNote } from "../coaching/llm";
 import { coachWords } from "../coaching/rulebook";
 import type { ServerConfig } from "../config";
@@ -14,8 +14,9 @@ import { findDrill } from "../drills/catalog";
 import { errorResponse } from "../http";
 import { extractSamples } from "../ledger/sounds";
 import type { SpeechAssessment } from "../speech/assessment";
+import { transcribeWithAstra } from "../speech/astra";
 import { AzureUnavailableError, assessWithAzure, type FetchLike } from "../speech/azure";
-import { assessDemo } from "../speech/demo";
+import { assessDemo, assessOpenDemo } from "../speech/demo";
 import { decodeWav, encodeWav, samplesToMs } from "../speech/wav";
 
 const MAX_FORM_OVERHEAD_BYTES = 64 * 1024;
@@ -30,6 +31,7 @@ export interface ReadingContext {
 }
 
 export interface ReadingForm {
+  mode: ReadingMode;
   audio: File;
   paragraph: string;
   wordCount: number;
@@ -68,10 +70,18 @@ export async function readForm(request: Request): Promise<ReadingForm | Response
   const form = await request.formData().catch(() => null);
   if (!form) return invalid("form_invalid", "Send the reading as multipart form data.");
 
-  const paragraph = readText(form, "paragraph").replaceAll("\r\n", "\n");
+  const rawMode = readText(form, "mode") || "scripted";
+  if (rawMode !== "scripted" && rawMode !== "open") {
+    return invalid("mode_invalid", "Choose scripted or open mode.");
+  }
+  const mode: ReadingMode = rawMode;
+
+  const paragraph = mode === "open" ? "" : readText(form, "paragraph").replaceAll("\r\n", "\n");
   const wordCount = countWords(paragraph);
-  if (wordCount === 0) return invalid("paragraph_empty", "Write or paste a paragraph first.");
-  if (wordCount > MAX_PARAGRAPH_WORDS) {
+  if (mode === "scripted" && wordCount === 0) {
+    return invalid("paragraph_empty", "Write or paste a paragraph first.");
+  }
+  if (mode === "scripted" && wordCount > MAX_PARAGRAPH_WORDS) {
     return invalid(
       "paragraph_too_long",
       `The paragraph has ${wordCount} words. The limit is ${MAX_PARAGRAPH_WORDS}.`,
@@ -86,16 +96,17 @@ export async function readForm(request: Request): Promise<ReadingForm | Response
   }
   if (audio.size > MAX_AUDIO_BYTES) return audioTooLarge();
 
-  const drill = findDrill(readText(form, "drillId"));
+  const drill = mode === "scripted" ? findDrill(readText(form, "drillId")) : undefined;
   const title = readText(form, "title").slice(0, MAX_TITLE_LENGTH);
   const durationMs = Math.round(Number(readText(form, "durationMs")));
   return {
+    mode,
     audio,
     paragraph,
     wordCount,
     accent,
     drillId: drill?.id ?? null,
-    title: title || drill?.title || deriveTitle(paragraph),
+    title: title || drill?.title || (paragraph ? deriveTitle(paragraph) : ""),
     durationMs: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : null,
   };
 }
@@ -107,12 +118,15 @@ function composeResult(
   durationMs: number,
   now: Date,
 ): ReadingResult {
+  const paragraph = assessment.paragraph ?? form.paragraph;
+  const title = form.title || (paragraph ? deriveTitle(paragraph) : "Open reading");
   return {
     id: crypto.randomUUID(),
     createdAt: now.toISOString(),
+    mode: form.mode,
     drillId: form.drillId,
-    title: form.title,
-    paragraph: form.paragraph,
+    title,
+    paragraph,
     accent: form.accent,
     engine,
     isDemo: engine === "demo",
@@ -131,8 +145,12 @@ export function createDemoReading(
   now: Date,
 ): ReadingResult {
   const measuredMs = samplesToMs(samples?.length ?? 0);
-  const durationMs = form.durationMs ?? (measuredMs || form.wordCount * ESTIMATED_MS_PER_WORD);
-  const assessment = assessDemo(form.paragraph, form.accent, durationMs);
+  const fallbackWords = form.mode === "open" ? 28 : form.wordCount;
+  const durationMs = form.durationMs ?? (measuredMs || fallbackWords * ESTIMATED_MS_PER_WORD);
+  const assessment =
+    form.mode === "open"
+      ? assessOpenDemo(form.accent, durationMs)
+      : assessDemo(form.paragraph, form.accent, durationMs);
   return composeResult(form, assessment, "demo", durationMs, now);
 }
 
@@ -146,15 +164,45 @@ export async function createReading(request: Request, context: ReadingContext): 
     return invalid("audio_invalid", "The recording must be an uncompressed WAV file.");
   }
 
+  const wav = encodeWav(samples);
   let assessment: SpeechAssessment;
   try {
-    assessment = await assessWithAzure({
-      samples,
-      paragraph: form.paragraph,
-      accent: form.accent,
-      credentials: config.azure,
-      fetchImpl,
-    });
+    if (form.mode === "open") {
+      const astraTranscript = config.astra
+        ? await transcribeWithAstra({
+            audioWav: wav,
+            accent: form.accent,
+            config: config.astra,
+            fetchImpl,
+          })
+        : null;
+      assessment = await assessWithAzure({
+        samples,
+        paragraph: astraTranscript,
+        accent: form.accent,
+        credentials: config.azure,
+        fetchImpl,
+        isOpen: true,
+      });
+      if (astraTranscript && assessment.tooLittleSpeech) {
+        assessment = await assessWithAzure({
+          samples,
+          paragraph: null,
+          accent: form.accent,
+          credentials: config.azure,
+          fetchImpl,
+          isOpen: true,
+        });
+      }
+    } else {
+      assessment = await assessWithAzure({
+        samples,
+        paragraph: form.paragraph,
+        accent: form.accent,
+        credentials: config.azure,
+        fetchImpl,
+      });
+    }
   } catch (error) {
     if (!(error instanceof AzureUnavailableError)) throw error;
     console.warn(`Azure Speech: ${error.message}`);
@@ -169,12 +217,12 @@ export async function createReading(request: Request, context: ReadingContext): 
   const result = composeResult(form, assessment, "azure", durationMs, context.now());
   if (result.tooLittleSpeech) return Response.json(result);
 
-  const editorNote = await writeEditorNote(config.llm, result, fetchImpl);
+  const editorNote = await writeEditorNote(config.llm, { ...result, audioWav: wav }, fetchImpl);
   const saved = await context.store().save({
     result: { ...result, editorNote },
-    wordCount: form.wordCount,
+    wordCount: countWords(result.paragraph),
     samples: extractSamples(result.words),
-    audio: encodeWav(samples),
+    audio: wav,
   });
   return Response.json(saved);
 }

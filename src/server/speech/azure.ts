@@ -46,10 +46,11 @@ export interface AzureCredentials {
 
 export interface AzureRequest {
   samples: Int16Array;
-  paragraph: string;
+  paragraph: string | null;
   accent: Accent;
   credentials: AzureCredentials;
   fetchImpl: FetchLike;
+  isOpen?: boolean;
 }
 
 export class AzureUnavailableError extends Error {}
@@ -83,11 +84,13 @@ interface AzureWord extends AzureScored {
 }
 
 interface AzureHypothesis extends AzureScored {
+  Display?: string;
   Words?: AzureWord[];
 }
 
 interface AzureResponse {
   RecognitionStatus?: string;
+  DisplayText?: string;
   Offset?: number | string;
   Duration?: number | string;
   NBest?: AzureHypothesis[];
@@ -109,6 +112,7 @@ interface HeardWord {
 }
 
 interface Utterance {
+  displayText: string;
   words: HeardWord[];
   accuracy: number | undefined;
   fluency: number | undefined;
@@ -127,15 +131,15 @@ function ticksToMs(value: number | string | undefined): number {
   return Number.isFinite(ticks) ? Math.round(ticks / TICKS_PER_MS) : 0;
 }
 
-function assessmentHeader(paragraph: string, accent: Accent): string {
+function assessmentHeader(paragraph: string | null, accent: Accent, enableMiscue: boolean): string {
   const isAmerican = accent === "en-US";
   return Buffer.from(
     JSON.stringify({
-      ReferenceText: paragraph,
+      ReferenceText: paragraph ?? "",
       GradingSystem: "HundredMark",
       Granularity: "Phoneme",
       Dimension: "Comprehensive",
-      EnableMiscue: "True",
+      EnableMiscue: enableMiscue ? "True" : "False",
       PhonemeAlphabet: "IPA",
       ...(isAmerican ? { NBestPhonemeCount: 5 } : {}),
       EnableProsodyAssessment: isAmerican ? "True" : "False",
@@ -144,7 +148,8 @@ function assessmentHeader(paragraph: string, accent: Accent): string {
 }
 
 async function recognize(request: AzureRequest, samples: Int16Array): Promise<AzureResponse> {
-  const { paragraph, accent, credentials, fetchImpl } = request;
+  const { paragraph, accent, credentials, fetchImpl, isOpen } = request;
+  const enableMiscue = paragraph !== null && !isOpen;
   const url = `https://${credentials.region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${accent}&format=detailed`;
   try {
     const response = await fetchImpl(url, {
@@ -153,7 +158,7 @@ async function recognize(request: AzureRequest, samples: Int16Array): Promise<Az
         Accept: "application/json",
         "Content-Type": "audio/wav; codecs=audio/pcm; samplerate=16000",
         "Ocp-Apim-Subscription-Key": credentials.key,
-        "Pronunciation-Assessment": assessmentHeader(paragraph, accent),
+        "Pronunciation-Assessment": assessmentHeader(paragraph, accent, enableMiscue),
       },
       body: encodeWav(samples),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -203,7 +208,11 @@ function parseUtterance(response: AzureResponse, baseMs: number): Utterance | nu
   const last = words.at(-1);
   if (!hypothesis || !first || !last) return null;
   const lastEndMs = last.offsetMs + last.durationMs;
+  const displayText =
+    (hypothesis.Display ?? response.DisplayText ?? "").trim() ||
+    words.map(({ text }) => text).join(" ");
   return {
+    displayText,
     words,
     accuracy: readScore(hypothesis, "AccuracyScore"),
     fluency: readScore(hypothesis, "FluencyScore"),
@@ -303,6 +312,59 @@ function matchedWord(
   };
 }
 
+function scoredSpokenWord(index: number, spoken: HeardWord, accent: Accent): WordAssessment {
+  const leadingPunctuation = spoken.text.match(/^[^\p{L}\p{N}]*/u)?.[0] ?? "";
+  const trailingPunctuation = spoken.text.match(/[^\p{L}\p{N}]*$/u)?.[0] ?? "";
+  const core = spoken.text.slice(
+    leadingPunctuation.length,
+    spoken.text.length - trailingPunctuation.length,
+  );
+  return matchedWord(
+    index,
+    { word: core || spoken.text, leadingPunctuation, trailingPunctuation },
+    [spoken],
+    accent,
+  );
+}
+
+function toOpenWordAssessments(
+  transcript: string,
+  tokens: readonly ReferenceToken[],
+  heard: readonly HeardWord[],
+  accent: Accent,
+): { paragraph: string; words: WordAssessment[] } {
+  const steps = alignWords(
+    tokens.map(({ word }) => word),
+    heard.map(({ text }) => ({ text, isInsertion: false })),
+  );
+  const words: WordAssessment[] = [];
+  let exact = true;
+  for (const step of steps) {
+    if (step.kind === "omitted") {
+      exact = false;
+      continue;
+    }
+    if (step.kind === "added") {
+      const spoken = heard[step.spoken];
+      if (!spoken) continue;
+      exact = false;
+      words.push(scoredSpokenWord(words.length, spoken, accent));
+      continue;
+    }
+    const token = tokens[step.token];
+    if (!token) continue;
+    const spoken = step.spoken.flatMap((position) => heard[position] ?? []);
+    words.push(matchedWord(words.length, token, spoken, accent));
+  }
+  const paragraph = exact
+    ? transcript
+    : words
+        .map((word) => word.leadingPunctuation + word.word + word.trailingPunctuation)
+        .join(" ")
+        .trim();
+  return { paragraph, words };
+}
+
 function toWordAssessments(
   steps: readonly AlignmentStep[],
   tokens: readonly ReferenceToken[],
@@ -338,12 +400,50 @@ function weightedScore(
 }
 
 export async function assessWithAzure(request: AzureRequest): Promise<SpeechAssessment> {
-  const { paragraph, accent } = request;
-  const tokens = tokenizeParagraph(paragraph);
+  const { accent } = request;
+  const isOpen = request.isOpen ?? request.paragraph === null;
   const utterances = await listen(request);
   const isSingleUtterance = utterances.length === 1;
   const heard = utterances.flatMap(({ words }) => words);
 
+  if (isOpen) {
+    if (heard.length === 0) {
+      return {
+        paragraph: "",
+        words: [],
+        scores: { accuracy: 0, fluency: 0, completeness: null, prosody: null },
+        tooLittleSpeech: { heardWords: 0, totalWords: 0 },
+      };
+    }
+    const transcript =
+      request.paragraph ??
+      utterances
+        .map(({ displayText }) => displayText)
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+    const tokens = tokenizeParagraph(transcript);
+    const { paragraph, words } = toOpenWordAssessments(transcript, tokens, heard, accent);
+    const accuracies = words.flatMap(({ accuracyScore }) => accuracyScore ?? []);
+    const fluency = weightedScore(utterances, (utterance) => utterance.fluency);
+    if (accuracies.length > 0 && fluency === null)
+      throw new AzureUnavailableError("missing scores");
+    return {
+      paragraph,
+      words,
+      scores: {
+        accuracy: toScore(
+          (isSingleUtterance ? utterances[0]?.accuracy : undefined) ?? average(accuracies),
+        ),
+        fluency: fluency ?? 0,
+        completeness: null,
+        prosody: accent === "en-US" ? weightedScore(utterances, (item) => item.prosody) : null,
+      },
+      tooLittleSpeech: accuracies.length === 0 ? { heardWords: 0, totalWords: 0 } : null,
+    };
+  }
+
+  const tokens = tokenizeParagraph(request.paragraph ?? "");
   const steps = alignWords(
     tokens.map(({ word }) => word),
     heard.map(({ text, isInsertion }) => ({

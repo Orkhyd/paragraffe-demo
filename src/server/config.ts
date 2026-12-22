@@ -2,12 +2,14 @@ import { resolve } from "node:path";
 import { MAX_PARAGRAPH_WORDS } from "../shared/scoring";
 import type { ConfigResponse } from "../shared/types";
 import { LLM_PROVIDERS, type LlmConfig, type LlmProvider } from "./coaching/llm";
+import { type AstraConfig, DEFAULT_ASTRA_MODEL } from "./speech/astra";
 import type { AzureCredentials } from "./speech/azure";
 
 export type Environment = Record<string, string | undefined>;
 
 export interface ServerConfig {
   azure: AzureCredentials | null;
+  astra: AstraConfig | null;
   llm: LlmConfig | null;
   dataDir: string;
   publicConfig: ConfigResponse;
@@ -45,17 +47,29 @@ function readLlm(env: Environment): LlmConfig | null {
   };
 }
 
+function readAstra(env: Environment): AstraConfig | null {
+  const apiKey = read(env, "OPENAI_API_KEY");
+  if (!apiKey) return null;
+  return {
+    apiKey,
+    model: read(env, "ASTRA_MODEL") || DEFAULT_ASTRA_MODEL,
+  };
+}
+
 export function readConfig(env: Environment, dataDir?: string): ServerConfig {
   const azure = readAzure(env);
+  const astra = readAstra(env);
   const llm = readLlm(env);
   return {
     azure,
+    astra,
     llm,
     dataDir: resolve(dataDir ?? (read(env, "DATA_DIR") || "./data")),
     publicConfig: {
       engine: azure ? "azure" : "demo",
       azureConfigured: azure !== null,
       llmConfigured: llm !== null,
+      astraConfigured: astra !== null,
       maxWords: MAX_PARAGRAPH_WORDS,
       defaultAccent: "en-US",
     },

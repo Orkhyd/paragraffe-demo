@@ -12,8 +12,6 @@ const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 const MAX_SKIPPED_WORDS = 3;
 const MAX_TITLE_WORDS = 6;
 
-export type IpaDisplay = "marked" | "all" | "off";
-
 export interface WordPiece {
   wordIndex: number;
   text: string;
@@ -145,20 +143,6 @@ export function findDrillForSound(
     drills.find(({ trapFamily }) => trapFamily === family) ??
     null
   );
-}
-
-export function glossedWords(
-  words: readonly WordAssessment[],
-  display: IpaDisplay,
-): ReadonlySet<number> {
-  if (display === "off") return new Set();
-  const marked = words.filter(({ mark }) => mark === "work" || mark === "missed").length;
-  const isCrowded = marked * 3 > words.length;
-  const isGlossed = ({ ipa, mark }: WordAssessment) => {
-    if (ipa === "") return false;
-    return display === "all" || mark === "missed" || (mark === "work" && !isCrowded);
-  };
-  return new Set(words.flatMap((word, index) => (isGlossed(word) ? [index] : [])));
 }
 
 function failedPhonemes(word: WordAssessment): ReadonlySet<PhonemeAssessment> {

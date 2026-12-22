@@ -7,7 +7,7 @@ import { Player } from "../audio/player";
 import { MicrophoneError, Recorder, type Recording } from "../audio/recorder";
 import { decodeWavPcm16 } from "../audio/wavEncoder";
 import { readPreference, writePreference } from "../lib/preferences";
-import { announceScores } from "../lib/reading";
+import { announceScores, isMarked } from "../lib/reading";
 import { createStudioState, type Source, studioReducer, visibleReading } from "../lib/studioState";
 
 const ACCENT_KEY = "paragraffe.accent";
@@ -52,13 +52,30 @@ export function useStudio() {
     player.setWords(words ?? []);
   }, [player, words]);
 
+  useEffect(
+    () =>
+      player.state.subscribe(() => {
+        const { isExcerpt, playing, wordIndex } = player.state.get();
+        if (!playing || isExcerpt || wordIndex === null) return;
+        const spoken = words?.[wordIndex];
+        if (spoken && isMarked(spoken)) dispatch({ type: "word-selected", index: wordIndex });
+      }),
+    [player, words],
+  );
+
   useEffect(() => {
     if (!fresh) return;
     const timer = window.setTimeout(() => dispatch({ type: "marks-settled" }), PEN_DURATION_MS);
     return () => window.clearTimeout(timer);
   }, [fresh]);
 
-  useEffect(() => () => recorder.cancel(), [recorder]);
+  useEffect(
+    () => () => {
+      recorder.cancel();
+      player.dispose();
+    },
+    [recorder, player],
+  );
 
   const beginOperation = () => {
     operation.current += 1;
@@ -72,11 +89,12 @@ export function useStudio() {
     dispatch({ type: "scoring-started" });
     try {
       const result = await submitReading({
+        mode: target.mode,
         audio: kept.wavBlob,
-        paragraph: target.paragraph,
+        paragraph: target.mode === "open" ? "" : target.paragraph,
         accent,
-        drillId: target.drillId,
-        title: target.title,
+        drillId: target.mode === "open" ? null : target.drillId,
+        title: target.mode === "open" ? "" : target.title,
         durationMs: kept.durationMs,
       });
       if (!isCurrent()) return;
@@ -189,6 +207,7 @@ export function useStudio() {
       applyDefaultAccent,
       openReading,
       selectWord,
+      openNote: (index: number) => dispatch({ type: "word-selected", index }),
       clearSelection: () => dispatch({ type: "word-selected", index: null }),
       cancelCapture: () => {
         recorder.cancel();

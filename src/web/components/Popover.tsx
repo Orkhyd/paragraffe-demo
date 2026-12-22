@@ -1,5 +1,5 @@
 import type { CSSProperties, KeyboardEvent, ReactNode, Ref } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 interface PopoverProps {
   id: string;
@@ -29,6 +29,17 @@ export function Popover({
   onKeyDown,
 }: PopoverProps) {
   const [anchor, setAnchor] = useState<Anchor>({ left: 0, top: 0, pageTop: 0 });
+
+  useEffect(() => {
+    const closeWhenPageMoves = ({ target }: Event) => {
+      const panel = document.getElementById(id);
+      if (!panel?.matches(":popover-open")) return;
+      if (target instanceof Node && panel.contains(target)) return;
+      panel.hidePopover();
+    };
+    document.addEventListener("scroll", closeWhenPageMoves, { capture: true, passive: true });
+    return () => document.removeEventListener("scroll", closeWhenPageMoves, { capture: true });
+  }, [id]);
 
   const measure = () => {
     const trigger = document.querySelector(`[popovertarget="${id}"]`);

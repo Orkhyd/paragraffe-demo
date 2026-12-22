@@ -1,21 +1,33 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { MAX_PARAGRAPH_WORDS } from "../../shared/scoring";
 import type { ConfigResponse, Drill } from "../../shared/types";
-import { Dock } from "../components/Dock";
-import { MarginNotes } from "../components/MarginNotes";
+import { BeforeYouRead } from "../components/BeforeYouRead";
+import { Dock, DraftDock } from "../components/Dock";
+import { ClearReading, MarginNotes } from "../components/MarginNotes";
+import { MarksKey } from "../components/MarksKey";
 import { NotesSheet } from "../components/NotesSheet";
+import { PageFoot } from "../components/PageFoot";
 import { focusWord, MarkedParagraph, PlainParagraph } from "../components/ReadingCanvas";
+import { Results } from "../components/Scores";
 import { SourceBar } from "../components/SourceBar";
+import { WordNotes } from "../components/WordNotes";
 import { ONE_COLUMN, REDUCED_MOTION, useMediaQuery } from "../hooks/useMediaQuery";
 import type { Studio } from "../hooks/useStudio";
 import { useStudioShortcuts } from "../hooks/useStudioShortcuts";
 import { readPreference, writePreference } from "../lib/preferences";
-import { type IpaDisplay, nextMarkedWord, normalizePastedText } from "../lib/reading";
-import { OWN_TEXT_TITLE, type Source, sourceFromDrill, sourceFromText } from "../lib/studioState";
+import { isMarked, nextMarkedWord, normalizePastedText } from "../lib/reading";
+import {
+  type Source,
+  sourceForOpenReading,
+  sourceFromDrill,
+  sourceFromText,
+} from "../lib/studioState";
 
-const LETTERS_KEY = "paragraffe.letter-shortcuts";
+const LETTERS_KEY = "paragraffe.letters";
+const IPA_KEY = "paragraffe.ipa";
 
 interface StudioViewProps {
+  masthead: ReactNode;
   studio: Studio;
   config: ConfigResponse | null;
   drills: readonly Drill[];
@@ -26,6 +38,7 @@ interface StudioViewProps {
 }
 
 export function StudioView({
+  masthead,
   studio,
   config,
   drills,
@@ -38,32 +51,40 @@ export function StudioView({
   const { accent, fresh, phase, selected, source } = state;
   const isOneColumn = useMediaQuery(ONE_COLUMN);
   const prefersReducedMotion = useMediaQuery(REDUCED_MOTION);
+  const page = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const [ipaDisplay, setIpaDisplay] = useState<IpaDisplay>("marked");
   const [focus, setFocus] = useState<{ readingId: string; index: number } | null>(null);
+  const [hasIpa, setHasIpa] = useState(() => readPreference(IPA_KEY) === "on");
   const [hasLetters, setHasLetters] = useState(() => readPreference(LETTERS_KEY) !== "off");
 
   const isEditing = draft !== null;
   const words = reading?.words ?? [];
-  const selectedWord = selected === null ? null : (words[selected] ?? null);
   const focused = focus && focus.readingId === reading?.id ? focus.index : null;
   const tabStop = focused ?? selected ?? 0;
   const isDemo = reading?.isDemo ?? config?.engine === "demo";
+  const drill = drills.find(({ id }) => id === source?.drillId);
+  const hasMarks = words.some(isMarked);
+
+  const sourceKey = `${source?.mode}:${source?.drillId}:${source?.title}`;
+  useEffect(() => {
+    if (sourceKey) page.current?.scrollTo({ top: 0 });
+  }, [sourceKey]);
 
   useEffect(() => {
-    if (!isOneColumn || selected === null) return;
-    document
-      .querySelector(`[data-word-index="${selected}"]`)
-      ?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion ? "auto" : "smooth" });
+    if (selected === null) return;
+    page.current?.querySelector(`[data-word-index="${selected}"]`)?.scrollIntoView({
+      block: isOneColumn ? "center" : "nearest",
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
   }, [isOneColumn, prefersReducedMotion, selected]);
 
   const selectWord = (index: number) => {
-    if (isOneColumn && index === selected) {
-      actions.clearSelection();
-      return;
-    }
-    actions.selectWord(index);
+    if (index === selected && !hasRecordingOf(index)) actions.clearSelection();
+    else actions.selectWord(index);
   };
+
+  const hasRecordingOf = (index: number) =>
+    player.state.get().ready && words[index]?.offsetMs !== null;
 
   const closeNotes = () => {
     const index = selected;
@@ -80,9 +101,14 @@ export function StudioView({
   const applyDraft = () => {
     const paragraph = normalizePastedText(draft ?? "");
     setDraft(null);
-    if (paragraph !== "" && paragraph !== source?.paragraph) {
+    if (paragraph !== "" && (source?.mode === "open" || paragraph !== source?.paragraph)) {
       onChooseSource(sourceFromText(paragraph));
     }
+  };
+
+  const stepNote = (direction: 1 | -1) => {
+    const next = nextMarkedWord(words, selected, direction);
+    if (next !== null) actions.openNote(next);
   };
 
   useStudioShortcuts({
@@ -100,93 +126,153 @@ export function StudioView({
     },
   });
 
+  const beforeYouRead = source && !isEditing && (
+    <BeforeYouRead
+      key={sourceKey}
+      accent={accent}
+      phase={phase}
+      isOpenReading={source.mode === "open"}
+      family={drill?.trapFamily ?? null}
+      targetSounds={drill?.targetSounds ?? []}
+    />
+  );
+  const chooseDrill = (chosen: Drill) => onChooseSource(sourceFromDrill(chosen));
+
   return (
     <>
-      <SourceBar
-        source={source}
-        drills={drills}
-        accent={accent}
-        isBusy={isBusy}
-        onChooseDrill={(drill) => onChooseSource(sourceFromDrill(drill))}
-        ipaDisplay={reading ? ipaDisplay : null}
-        onIpaDisplayChange={setIpaDisplay}
-        draft={draft}
-        maxWords={config?.maxWords ?? MAX_PARAGRAPH_WORDS}
-        onEdit={() => {
-          player.pause();
-          setDraft(source?.paragraph ?? "");
-        }}
-        onUseText={applyDraft}
-        onCancelEdit={() => setDraft(null)}
-      />
-      <div className="banner">
-        {isDemo && (
-          <p className="notice" role="status" data-tone="demo">
-            Sample scores. Add an Azure key to score your own voice.
-          </p>
-        )}
-      </div>
-      <main className="canvas" tabIndex={-1} aria-label="Paragraph">
-        {loadError && !source && (
-          <div className="notice" role="alert" data-tone="error">
-            <p>{loadError}</p>
-            <button type="button" className="button" onClick={onRetryLoading}>
-              Try again
-            </button>
-          </div>
-        )}
-        {source && (
-          <div className="reading" data-fresh={fresh || undefined}>
-            <h1 className="reading-title" lang={accent}>
-              {source.drillId && !isEditing ? source.title : OWN_TEXT_TITLE}
-            </h1>
-            {isEditing ? (
-              <DraftField draft={draft} lang={accent} onChange={setDraft} />
-            ) : reading ? (
-              <MarkedParagraph
-                key={reading.id}
+      <div ref={page} className="page">
+        {masthead}
+        <main className="canvas" tabIndex={-1} aria-label="Text">
+          {loadError && !source && (
+            <div className="notice" role="alert" data-tone="error">
+              <p>{loadError}</p>
+              <button type="button" className="button" onClick={onRetryLoading}>
+                Try again
+              </button>
+            </div>
+          )}
+          {source && (
+            <>
+              <SourceBar
+                source={source}
                 reading={reading}
-                display={ipaDisplay}
-                selected={selected}
-                tabStop={tabStop}
-                player={player}
-                onSelect={selectWord}
-                onFocusWord={(index) => setFocus({ readingId: reading.id, index })}
+                drills={drills}
+                accent={accent}
+                isBusy={isBusy}
+                isEditing={isEditing}
+                hasIpa={hasIpa}
+                sampleNotice={
+                  isDemo && (
+                    <span className="sample">
+                      Sample scores. Add an Azure key to score your own voice.
+                    </span>
+                  )
+                }
+                onChooseDrill={chooseDrill}
+                onChooseOpen={() => onChooseSource(sourceForOpenReading())}
+                onEdit={() => {
+                  player.pause();
+                  setDraft(reading?.paragraph ?? source.paragraph);
+                }}
+                onIpaChange={(shown) => {
+                  setHasIpa(shown);
+                  writePreference(IPA_KEY, shown ? "on" : "off");
+                }}
               />
-            ) : (
-              <PlainParagraph paragraph={source.paragraph} lang={accent} />
-            )}
-          </div>
-        )}
-      </main>
-      <MarginNotes
-        phase={phase}
-        accent={accent}
-        reading={reading}
-        selectedWord={selectedWord}
-        fresh={fresh}
-        isOneColumn={isOneColumn}
-        isDemo={isDemo}
-        drills={drills}
-        onDrill={(drill) => onChooseSource(sourceFromDrill(drill))}
-        hasLetterShortcuts={hasLetters}
-        onLetterShortcutsChange={(enabled) => {
-          setHasLetters(enabled);
-          writePreference(LETTERS_KEY, enabled ? "on" : "off");
-        }}
-      />
-      <Dock
-        state={state}
-        words={words}
-        recorder={recorder}
-        player={player}
-        canRecord={source !== null && !isEditing}
-        onRecord={onRecord}
-        onStop={() => void actions.stop()}
-        onScoreAgain={actions.scoreAgain}
-      >
-        {isOneColumn && <NotesSheet word={selectedWord} accent={accent} onClose={closeNotes} />}
-      </Dock>
+              <div
+                className="reading"
+                data-fresh={fresh || undefined}
+                data-ipa={(hasIpa && reading !== null) || undefined}
+              >
+                {isEditing ? (
+                  <DraftField draft={draft} lang={accent} onChange={setDraft} />
+                ) : reading ? (
+                  <MarkedParagraph
+                    key={reading.id}
+                    reading={reading}
+                    hasIpa={hasIpa}
+                    selected={selected}
+                    tabStop={tabStop}
+                    player={player}
+                    onSelect={selectWord}
+                    onFocusWord={(index) => setFocus({ readingId: reading.id, index })}
+                  />
+                ) : source.mode === "open" && source.paragraph === "" ? (
+                  <p className="open-prompt">What you say will be written here.</p>
+                ) : (
+                  <PlainParagraph paragraph={source.paragraph} lang={accent} />
+                )}
+              </div>
+              {reading && !isEditing && <Results reading={reading} />}
+              {!reading && !isEditing && phase === "ready" && (
+                <MarksKey accent={accent} isOpen={source.mode === "open"} />
+              )}
+              {isOneColumn && !reading && phase !== "recording" && beforeYouRead}
+              {isOneColumn && reading && !hasMarks && (
+                <aside className="margin" aria-label="Notes">
+                  <ClearReading reading={reading} drills={drills} onDrill={chooseDrill} />
+                </aside>
+              )}
+              <PageFoot
+                engine={config?.engine ?? null}
+                astraConfigured={config?.astraConfigured ?? false}
+                isEngineDown={studio.isEngineDown}
+                hasLetterShortcuts={hasLetters}
+                onLetterShortcutsChange={(enabled) => {
+                  setHasLetters(enabled);
+                  writePreference(LETTERS_KEY, enabled ? "on" : "off");
+                }}
+              />
+            </>
+          )}
+        </main>
+      </div>
+      {isOneColumn ? (
+        reading &&
+        !isEditing &&
+        selected !== null && (
+          <NotesSheet key={selected} label="Note on the open word" mark={words[selected]?.mark}>
+            <WordNotes
+              words={words}
+              index={selected}
+              accent={reading.accent}
+              player={player}
+              onClose={closeNotes}
+            />
+          </NotesSheet>
+        )
+      ) : reading && !isEditing ? (
+        <MarginNotes
+          reading={reading}
+          selected={selected}
+          player={player}
+          drills={drills}
+          onSelect={actions.selectWord}
+          onDrill={chooseDrill}
+        />
+      ) : (
+        beforeYouRead || <aside className="margin" aria-hidden="true" />
+      )}
+      {isEditing ? (
+        <DraftDock
+          draft={draft}
+          maxWords={config?.maxWords ?? MAX_PARAGRAPH_WORDS}
+          onUseText={applyDraft}
+          onCancel={() => setDraft(null)}
+        />
+      ) : (
+        <Dock
+          state={state}
+          words={words}
+          recorder={recorder}
+          player={player}
+          canRecord={source !== null}
+          onRecord={onRecord}
+          onStop={() => void actions.stop()}
+          onScoreAgain={actions.scoreAgain}
+          onStepNote={isOneColumn && phase === "ready" && hasMarks ? stepNote : null}
+        />
+      )}
     </>
   );
 }
@@ -209,7 +295,7 @@ function DraftField({ draft, lang, onChange }: DraftFieldProps) {
     <div className="draft" data-text={`${draft} `}>
       <textarea
         ref={field}
-        aria-label="Your paragraph"
+        aria-label="Your text"
         lang={lang}
         spellCheck={false}
         value={draft}

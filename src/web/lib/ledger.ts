@@ -1,5 +1,8 @@
-import { MIN_LEDGER_SAMPLES } from "../../shared/scoring";
+import { formatSignedTrend, MIN_LEDGER_SAMPLES } from "../../shared/scoring";
 import type { LedgerFamilyGroup, LedgerPhonemeRow, PhonemeExample } from "../../shared/types";
+import { pluralize } from "./format";
+
+export const STRESS_MARK = "ˈ";
 
 export function measuredScore(row: LedgerPhonemeRow): number | null {
   return row.sampleCount >= MIN_LEDGER_SAMPLES ? row.averageScore : null;
@@ -9,16 +12,22 @@ function rowRank(row: LedgerPhonemeRow): number {
   return measuredScore(row) ?? 1000 - row.sampleCount;
 }
 
-function familyRank({ averageScore, rows }: LedgerFamilyGroup): number {
-  const isMeasured = rows.some((row) => measuredScore(row) !== null);
-  return (averageScore ?? 100) + (isMeasured ? 0 : 1000);
+export function orderSounds(families: readonly LedgerFamilyGroup[]): LedgerPhonemeRow[] {
+  return families.flatMap(({ rows }) => rows).toSorted((a, b) => rowRank(a) - rowRank(b));
 }
 
-export function orderFamilies(families: readonly LedgerFamilyGroup[]): LedgerFamilyGroup[] {
-  return families
-    .filter(({ rows }) => rows.length > 0)
-    .map((group) => ({ ...group, rows: group.rows.toSorted((a, b) => rowRank(a) - rowRank(b)) }))
-    .toSorted((a, b) => familyRank(a) - familyRank(b));
+export function describeTrend({ trend }: Pick<LedgerPhonemeRow, "trend">): string {
+  if (trend === null) return "";
+  const change = formatSignedTrend(trend);
+  return change === "0" ? "steady" : `${change} lately`;
+}
+
+export function describeRecord(row: LedgerPhonemeRow): string {
+  const samples = pluralize(row.sampleCount, "sample");
+  const score = measuredScore(row);
+  if (score === null) return `${samples} so far, ${MIN_LEDGER_SAMPLES} needed for a score.`;
+  const change = row.trend === null ? "" : ` ${formatSignedTrend(row.trend)} over the last ones.`;
+  return `${Math.round(score)} out of 100 over ${samples}.${change}`;
 }
 
 export function splitExample({ word, highlight }: PhonemeExample): [string, string, string] {

@@ -234,6 +234,7 @@ function toReading(sample: SampleReading, now: Date): { result: ReadingResult; w
     result: {
       id: toId(drill.id),
       createdAt: dateOf(sample, now).toISOString(),
+      mode: "scripted",
       drillId: drill.id,
       title: drill.title,
       paragraph: drill.paragraph,

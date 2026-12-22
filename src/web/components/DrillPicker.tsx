@@ -10,19 +10,25 @@ const DRILL_POPOVER = "drill-picker";
 interface DrillPickerProps {
   drills: readonly Drill[];
   currentId: string | null;
+  isOpen: boolean;
   title: string;
   accent: Accent;
   disabled: boolean;
   onChoose: (drill: Drill) => void;
+  onChooseOpen: () => void;
+  onEdit: () => void;
 }
 
 export function DrillPicker({
   drills,
   currentId,
+  isOpen,
   title,
   accent,
   disabled,
   onChoose,
+  onChooseOpen,
+  onEdit,
 }: DrillPickerProps) {
   const popover = useRef<HTMLDivElement>(null);
   const items = () => [...(popover.current?.querySelectorAll<HTMLElement>(".drill") ?? [])];
@@ -49,26 +55,46 @@ export function DrillPicker({
     all[target]?.focus();
   };
 
+  const closeThen = (action: () => void) => () => {
+    popover.current?.hidePopover();
+    action();
+  };
+
   return (
     <>
-      <button
-        type="button"
-        className="button picker-button"
-        popoverTarget={DRILL_POPOVER}
-        aria-label={`Choose a drill. Current text: ${title}`}
-        disabled={disabled || drills.length === 0}
-      >
-        <span>{title}</span>
-        <ChevronDown size={16} strokeWidth={1.75} aria-hidden="true" />
-      </button>
+      <h1 className="reading-title" lang={accent}>
+        <button
+          type="button"
+          className="picker-button"
+          popoverTarget={DRILL_POPOVER}
+          disabled={disabled}
+        >
+          {title}
+          <span className="sr-only">, choose another text</span>
+          <ChevronDown size={24} strokeWidth={2.6} aria-hidden="true" />
+        </button>
+      </h1>
       <Popover
         ref={popover}
         id={DRILL_POPOVER}
-        label="Drills"
+        label="Choose a text"
         className="drill-popover"
         onOpen={focusCurrent}
         onKeyDown={moveFocus}
       >
+        <div className="drill-own">
+          <button type="button" className="drill" onClick={closeThen(onEdit)}>
+            <span className="drill-title">Paste your own text</span>
+          </button>
+          <button
+            type="button"
+            className="drill"
+            aria-current={isOpen || undefined}
+            onClick={closeThen(onChooseOpen)}
+          >
+            <span className="drill-title">Read without a text</span>
+          </button>
+        </div>
         {TRAP_FAMILIES.map((family) => {
           const group = drills.filter(({ trapFamily }) => trapFamily === family.id);
           if (group.length === 0) return null;
@@ -85,10 +111,7 @@ export function DrillPicker({
                       type="button"
                       className="drill"
                       aria-current={drill.id === currentId || undefined}
-                      onClick={() => {
-                        popover.current?.hidePopover();
-                        onChoose(drill);
-                      }}
+                      onClick={closeThen(() => onChoose(drill))}
                     >
                       <span className="drill-title" lang={accent}>
                         {drill.title}

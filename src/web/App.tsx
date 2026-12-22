@@ -81,19 +81,21 @@ export function App() {
     if (drill) chooseSource(sourceFromDrill(drill));
   };
 
+  const masthead = (
+    <Masthead
+      view={view}
+      onNavigate={navigate}
+      accent={state.accent}
+      onAccentChange={actions.chooseAccent}
+      isBusy={isBusy}
+    />
+  );
+
   return (
-    <div className={view === "studio" ? "studio" : "ledger-page"}>
-      <Masthead
-        view={view}
-        onNavigate={navigate}
-        accent={state.accent}
-        onAccentChange={actions.chooseAccent}
-        isBusy={isBusy}
-        engine={config?.engine ?? null}
-        isEngineDown={studio.isEngineDown}
-      />
+    <div className="studio" data-view={view}>
       {view === "studio" ? (
         <StudioView
+          masthead={masthead}
           studio={studio}
           config={config}
           drills={drills}
@@ -107,6 +109,7 @@ export function App() {
         />
       ) : (
         <LedgerView
+          masthead={masthead}
           accent={state.accent}
           isDemo={config?.engine === "demo"}
           onNavigate={navigate}

@@ -5,12 +5,14 @@ import type {
   ConfigResponse,
   Drill,
   LedgerResponse,
+  ReadingMode,
   ReadingResult,
 } from "../shared/types";
 
 const SCORING_TIMEOUT_MS = 180_000;
 
 export interface ReadingSubmission {
+  mode?: ReadingMode;
   audio: Blob;
   paragraph: string;
   accent: Accent;
@@ -80,13 +82,17 @@ export async function submitReading(submission: ReadingSubmission): Promise<Read
   if (submission.audio.size > MAX_AUDIO_BYTES) {
     throw new ApiError(413, AUDIO_TOO_LARGE_MESSAGE, false);
   }
+  const mode = submission.mode ?? "scripted";
   const form = new FormData();
+  form.set("mode", mode);
   form.set("audio", new File([submission.audio], "reading.wav", { type: "audio/wav" }));
-  form.set("paragraph", submission.paragraph);
+  if (mode === "scripted") {
+    form.set("paragraph", submission.paragraph);
+    form.set("title", submission.title);
+    if (submission.drillId) form.set("drillId", submission.drillId);
+  }
   form.set("accent", submission.accent);
-  form.set("title", submission.title);
   form.set("durationMs", String(submission.durationMs));
-  if (submission.drillId) form.set("drillId", submission.drillId);
   return requestJson("/api/readings", {
     method: "POST",
     body: form,

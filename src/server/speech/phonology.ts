@@ -1,4 +1,7 @@
 import { normalizeIpa } from "../../shared/scoring";
+import { isVowel, stressedVowelIndex, syllableCount } from "../../shared/sounds";
+
+export { isVowel, stressedVowelIndex, syllableCount };
 
 export interface Segment {
   symbol: string;
@@ -75,14 +78,6 @@ const CLUSTER_ONSETS = new Set(
   ).split(" "),
 );
 
-export function isVowel(symbol: string): boolean {
-  return /^[ɑæʌɒɔəɚɝɜɪʊɛeaoiuj]/.test(symbol) && symbol !== "j";
-}
-
-export function syllableCount(symbols: readonly string[]): number {
-  return symbols.filter(isVowel).length;
-}
-
 export function canonicalSymbol(raw: string): string {
   const cleaned = raw.replace(/[ˈˌ0-9/[\]\s]/g, "");
   const named = PHONE_NAMES[cleaned.toLowerCase()];
@@ -131,18 +126,6 @@ export function joinPronunciations(parts: readonly Pronunciation[]): Pronunciati
     symbols: parts.flatMap(({ symbols }) => symbols),
     ipa: parts.map(({ ipa }) => ipa).join(""),
   };
-}
-
-export function stressedVowelIndex(ipa: string, symbols: readonly string[]): number | null {
-  if (syllableCount(symbols) < 2) return null;
-  const stressAt = ipa.indexOf("ˈ");
-  if (stressAt < 0) return null;
-  let offset = 0;
-  for (const [index, symbol] of symbols.entries()) {
-    if (offset >= stressAt && isVowel(symbol)) return index;
-    offset += symbol.length;
-  }
-  return null;
 }
 
 export function stressedSyllable(ipa: string, symbols: readonly string[]): string | null {

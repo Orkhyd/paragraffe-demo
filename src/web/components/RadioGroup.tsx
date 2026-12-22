@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { type ReactNode, useId } from "react";
 
 export interface RadioOption<T extends string> {
   value: T;
@@ -14,6 +14,7 @@ interface RadioGroupProps<T extends string> {
   className: string;
   optionClassName: string;
   disabled?: boolean;
+  renderLabel?: (label: string) => ReactNode;
 }
 
 export function RadioGroup<T extends string>({
@@ -24,6 +25,7 @@ export function RadioGroup<T extends string>({
   className,
   optionClassName,
   disabled = false,
+  renderLabel = (label) => label,
 }: RadioGroupProps<T>) {
   const name = useId();
   return (
@@ -44,7 +46,7 @@ export function RadioGroup<T extends string>({
             disabled={disabled}
             onChange={() => onChange(option.value)}
           />
-          {option.label}
+          <span>{renderLabel(option.label)}</span>
         </label>
       ))}
     </div>

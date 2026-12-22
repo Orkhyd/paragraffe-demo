@@ -1,4 +1,5 @@
 import type { Accent, ReadingScores, WordAssessment } from "../../shared/types";
+import { DEFAULT_ASTRA_MODEL, toWavDataUrl } from "../speech/astra";
 import type { FetchLike } from "../speech/azure";
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -19,6 +20,7 @@ export interface EditorNoteInput {
   accent: Accent;
   scores: ReadingScores;
   words: readonly WordAssessment[];
+  audioWav?: Uint8Array | undefined;
 }
 
 interface LlmCall {
@@ -33,7 +35,7 @@ type JsonRecord = Record<string, unknown>;
 const DEFAULT_MODELS: Readonly<Record<LlmProvider, string>> = {
   anthropic: "claude-opus-5-5",
   gemini: "gemini-3.8-flash",
-  openai: "gpt-6.2-sol",
+  openai: DEFAULT_ASTRA_MODEL,
 };
 
 const SYSTEM_PROMPT = [
@@ -41,6 +43,15 @@ const SYSTEM_PROMPT = [
   "Write two or three sentences of plain prose, in the calm voice of a reference book, addressed to the reader as you.",
   "Comment on rhythm, linking between words, or a French mouth habit that recurs in the measured words, and say what to do with the tongue, the lips or the breath.",
   "Rely only on the measurements given. Do not repeat the scores, congratulate, scold or joke.",
+  "Do not use markdown, lists or headings.",
+].join(" ");
+
+const AUDIO_SYSTEM_PROMPT = [
+  "You write the editor's note in Paragraffe, a pronunciation studio for a native French speaker who reads English paragraphs aloud.",
+  "Listen directly to the recording alongside the measured words and scores.",
+  "Write two or three sentences of plain prose, in the calm voice of a reference book, addressed to the reader as you.",
+  "Comment on rhythm, intonation, linking between words, or a French mouth habit you hear recurring in the recording, and say what to do with the tongue, the lips or the breath.",
+  "Stay grounded in what you hear and the measurements given. Do not repeat the scores, congratulate, scold or joke.",
   "Do not use markdown, lists or headings.",
 ].join(" ");
 
@@ -109,7 +120,8 @@ function geminiCall(apiKey: string, model: string, prompt: string): LlmCall {
   };
 }
 
-function openAiCall(apiKey: string, model: string, prompt: string): LlmCall {
+function openAiCall(apiKey: string, model: string, prompt: string, audioWav?: Uint8Array): LlmCall {
+  const usesAudio = audioWav !== undefined && audioWav.length > 0 && /astra/i.test(model);
   return {
     url: "https://api.openai.com/v1/responses",
     headers: { Authorization: `Bearer ${apiKey}` },
@@ -118,8 +130,18 @@ function openAiCall(apiKey: string, model: string, prompt: string): LlmCall {
       max_output_tokens: MAX_OUTPUT_TOKENS,
       reasoning: { effort: "low" },
       store: false,
-      instructions: SYSTEM_PROMPT,
-      input: prompt,
+      instructions: usesAudio ? AUDIO_SYSTEM_PROMPT : SYSTEM_PROMPT,
+      input: usesAudio
+        ? [
+            {
+              role: "user",
+              content: [
+                { type: "input_audio", audio_url: toWavDataUrl(audioWav) },
+                { type: "input_text", text: prompt },
+              ],
+            },
+          ]
+        : prompt,
     },
     readText: (payload) => {
       if (!isRecord(payload) || payload.status !== "completed") return "";
@@ -129,7 +151,12 @@ function openAiCall(apiKey: string, model: string, prompt: string): LlmCall {
   };
 }
 
-type LlmCallBuilder = (apiKey: string, model: string, prompt: string) => LlmCall;
+type LlmCallBuilder = (
+  apiKey: string,
+  model: string,
+  prompt: string,
+  audioWav?: Uint8Array,
+) => LlmCall;
 
 const CALLS: Readonly<Record<LlmProvider, LlmCallBuilder>> = {
   anthropic: anthropicCall,
@@ -153,7 +180,7 @@ export async function writeEditorNote(
   if (!config) return null;
   try {
     const { provider, apiKey, model = DEFAULT_MODELS[provider] } = config;
-    const call = CALLS[provider](apiKey, model, describeReading(input));
+    const call = CALLS[provider](apiKey, model, describeReading(input), input.audioWav);
     const response = await fetchImpl(call.url, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...call.headers },

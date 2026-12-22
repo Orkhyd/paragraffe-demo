@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type {
   Accent,
   EngineMode,
+  ReadingMode,
   ReadingResult,
   ReadingSummary,
   WordAssessment,
@@ -12,10 +13,10 @@ import type { PhonemeSample } from "../ledger/sounds";
 
 const KEPT_RECORDINGS = 50;
 
-const SCHEMA = `
-  CREATE TABLE IF NOT EXISTS readings (
+const READINGS_COLUMNS = `
     id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'scripted',
     drill_id TEXT,
     title TEXT NOT NULL,
     paragraph TEXT NOT NULL,
@@ -24,7 +25,7 @@ const SCHEMA = `
     duration_ms INTEGER NOT NULL,
     accuracy REAL NOT NULL,
     fluency REAL NOT NULL,
-    completeness REAL NOT NULL,
+    completeness REAL,
     prosody REAL,
     word_count INTEGER NOT NULL,
     missed_count INTEGER NOT NULL,
@@ -32,7 +33,10 @@ const SCHEMA = `
     editor_note TEXT,
     words_json TEXT NOT NULL,
     has_audio INTEGER NOT NULL DEFAULT 0
-  );
+`;
+
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS readings (${READINGS_COLUMNS});
   CREATE INDEX IF NOT EXISTS readings_created_at ON readings (created_at);
   CREATE TABLE IF NOT EXISTS phoneme_samples (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,6 +56,7 @@ const SCHEMA = `
 interface ReadingRow {
   id: string;
   created_at: string;
+  mode: ReadingMode;
   drill_id: string | null;
   title: string;
   paragraph: string;
@@ -59,7 +64,7 @@ interface ReadingRow {
   duration_ms: number;
   accuracy: number;
   fluency: number;
-  completeness: number;
+  completeness: number | null;
   prosody: number | null;
   word_count: number;
   missed_count: number;
@@ -113,6 +118,7 @@ function toResult(row: ReadingRow): ReadingResult {
   return {
     id: row.id,
     createdAt: row.created_at,
+    mode: row.mode === "open" ? "open" : "scripted",
     drillId: row.drill_id,
     title: row.title,
     paragraph: row.paragraph,
@@ -128,9 +134,43 @@ function toResult(row: ReadingRow): ReadingResult {
   };
 }
 
+function migrateReadingsTable(db: Database) {
+  const columns = db
+    .query<{ name: string; notnull: number }, []>("PRAGMA table_info(readings)")
+    .all();
+  const hasMode = columns.some(({ name }) => name === "mode");
+  const requiresCompleteness = columns.some(
+    ({ name, notnull }) => name === "completeness" && notnull === 1,
+  );
+  if (hasMode && !requiresCompleteness) return;
+  db.run("PRAGMA foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      db.run(`CREATE TABLE readings_next (${READINGS_COLUMNS})`);
+      db.run(
+        `INSERT INTO readings_next (
+          id, created_at, mode, drill_id, title, paragraph, accent, engine, duration_ms,
+          accuracy, fluency, completeness, prosody, word_count, missed_count, work_count,
+          editor_note, words_json, has_audio
+        ) SELECT
+          id, created_at, ${hasMode ? "mode" : "'scripted'"}, drill_id, title, paragraph, accent,
+          engine, duration_ms, accuracy, fluency, completeness, prosody, word_count, missed_count,
+          work_count, editor_note, words_json, has_audio
+        FROM readings`,
+      );
+      db.run("DROP TABLE readings");
+      db.run("ALTER TABLE readings_next RENAME TO readings");
+      db.run("CREATE INDEX IF NOT EXISTS readings_created_at ON readings (created_at)");
+    })();
+  } finally {
+    db.run("PRAGMA foreign_keys = ON");
+  }
+}
+
 export function prepareSchema(db: Database) {
   db.run("PRAGMA foreign_keys = ON");
   db.run(SCHEMA);
+  migrateReadingsTable(db);
 }
 
 export function createReadingQueries(db: Database) {
@@ -138,16 +178,18 @@ export function createReadingQueries(db: Database) {
     const countMarks = (mark: string) => result.words.filter((word) => word.mark === mark).length;
     db.query(
       `INSERT INTO readings (
-        id, created_at, drill_id, title, paragraph, accent, engine, duration_ms, accuracy, fluency,
-        completeness, prosody, word_count, missed_count, work_count, editor_note, words_json, has_audio
+        id, created_at, mode, drill_id, title, paragraph, accent, engine, duration_ms, accuracy,
+        fluency, completeness, prosody, word_count, missed_count, work_count, editor_note,
+        words_json, has_audio
       ) VALUES (
-        $id, $createdAt, $drillId, $title, $paragraph, $accent, $engine, $durationMs, $accuracy,
-        $fluency, $completeness, $prosody, $wordCount, $missedCount, $workCount, $editorNote,
-        $wordsJson, 1
+        $id, $createdAt, $mode, $drillId, $title, $paragraph, $accent, $engine, $durationMs,
+        $accuracy, $fluency, $completeness, $prosody, $wordCount, $missedCount, $workCount,
+        $editorNote, $wordsJson, 1
       )`,
     ).run({
       id: result.id,
       createdAt: result.createdAt,
+      mode: result.mode,
       drillId: result.drillId,
       title: result.title,
       paragraph: result.paragraph,

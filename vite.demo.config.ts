@@ -11,8 +11,8 @@ const fromRoot = (path: string) => resolve(rootDir, path);
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   "script-src 'self' blob: 'wasm-unsafe-eval'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' data: https://fonts.gstatic.com",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
   "img-src 'self' data: blob:",
   "media-src 'self' data: blob:",
   "connect-src 'self' data: blob:",
@@ -24,7 +24,7 @@ const CONTENT_SECURITY_POLICY = [
 
 const COPY_CHANGES: readonly { file: string; from: RegExp; to: string }[] = [
   {
-    file: "src/web/components/Masthead.tsx",
+    file: "src/web/components/PageFoot.tsx",
     from: /No Azure key is set, so the scores are samples[^<]+score your own voice\./,
     to: "This demo has no speech engine, so the scores are samples and do not measure your voice. Your readings and the ledger stay in this browser.",
   },

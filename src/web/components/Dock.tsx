@@ -1,5 +1,6 @@
-import { Pause, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { countWords } from "../../shared/scoring";
 import type { WordAssessment } from "../../shared/types";
 import type { Player } from "../audio/player";
 import type { MicrophoneProblem, Recorder } from "../audio/recorder";
@@ -11,11 +12,11 @@ import { Waveform, type WaveformMode } from "./Waveform";
 const PROMPT_DELAY_MS = 300;
 
 const MICROPHONE_MESSAGES: Record<MicrophoneProblem, string> = {
-  blocked: "The microphone is blocked. Allow it in your browser's address bar, then press Record.",
-  missing: "No microphone was found. Connect one, then press Record.",
+  blocked: "The microphone is blocked. Allow it in your browser's address bar, then try again.",
+  missing: "No microphone was found. Connect one, then try again.",
   insecure: "The microphone needs a secure page. Open Paragraffe over HTTPS or on localhost.",
-  empty: "Nothing was recorded. Press Record and read again.",
-  failed: "The microphone could not start. Close other apps that use it, then press Record.",
+  empty: "Nothing was recorded. Try once more.",
+  failed: "The microphone could not start. Close other apps that use it, then try again.",
 };
 
 interface DockProps {
@@ -27,7 +28,7 @@ interface DockProps {
   onRecord: () => void;
   onStop: () => void;
   onScoreAgain: () => void;
-  children?: ReactNode;
+  onStepNote: ((direction: 1 | -1) => void) | null;
 }
 
 export function Dock({
@@ -39,54 +40,95 @@ export function Dock({
   onRecord,
   onStop,
   onScoreAgain,
-  children,
+  onStepNote,
 }: DockProps) {
   const { phase, recording } = state;
   const isReady = useStore(player.state, ({ ready }) => ready);
   const isPlaying = useStore(player.state, ({ playing }) => playing);
   const isSilent = useStore(recorder.capture, ({ silent }) => silent) && phase === "recording";
   const isWaitingForMicrophone = useDelayed(phase === "requesting", PROMPT_DELAY_MS);
+  const mode = waveformMode(state);
   const canPlay = isReady && phase === "ready";
 
   return (
     <section className="dock" aria-label="Recorder">
-      {children}
       <DockNotice state={state} onScoreAgain={onScoreAgain} />
       <RecordButton
         state={state}
         canRecord={canRecord}
         onPress={phase === "recording" ? onStop : onRecord}
       />
-      <button
-        type="button"
-        className="button play-button"
-        disabled={!canPlay}
-        onClick={() => player.toggle()}
-      >
-        {isPlaying ? (
-          <Pause size={16} strokeWidth={1.75} aria-hidden="true" />
-        ) : (
-          <Play size={16} strokeWidth={1.75} aria-hidden="true" />
-        )}
-        {isPlaying ? "Pause" : "Play"}
-      </button>
+      {canPlay && (
+        <button type="button" className="button play-button" onClick={() => player.toggle()}>
+          {isPlaying ? (
+            <Pause size={18} strokeWidth={2.4} aria-hidden="true" />
+          ) : (
+            <Play size={18} strokeWidth={2.4} aria-hidden="true" />
+          )}
+          <span>{isPlaying ? "Pause" : "Play"}</span>
+        </button>
+      )}
       {isWaitingForMicrophone ? (
         <p className="dock-message" role="status">
           Allow the microphone to start.
         </p>
       ) : (
-        <Waveform
-          mode={waveformMode(state)}
-          peaks={recording?.peaks ?? []}
-          recorder={recorder}
-          player={player}
-          words={words}
-        />
+        mode && (
+          <Waveform
+            mode={mode}
+            peaks={recording?.peaks ?? []}
+            recorder={recorder}
+            player={player}
+            words={words}
+          />
+        )
       )}
       <p className="silence" role="status" data-shown={isSilent || undefined}>
         {isSilent && "No sound is reaching the microphone."}
       </p>
       <Timer state={state} recorder={recorder} player={player} />
+      {onStepNote && (
+        <div className="note-steps">
+          <button type="button" aria-label="Previous note" onClick={() => onStepNote(-1)}>
+            <ChevronLeft size={24} strokeWidth={2.6} aria-hidden="true" />
+          </button>
+          <button type="button" aria-label="Next note" onClick={() => onStepNote(1)}>
+            <ChevronRight size={24} strokeWidth={2.6} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+interface DraftDockProps {
+  draft: string;
+  maxWords: number;
+  onUseText: () => void;
+  onCancel: () => void;
+}
+
+export function DraftDock({ draft, maxWords, onUseText, onCancel }: DraftDockProps) {
+  const count = countWords(draft);
+  const excess = count - maxWords;
+  return (
+    <section className="dock draft-dock" aria-label="Your own text">
+      <button
+        type="button"
+        className="button button-primary"
+        disabled={count === 0 || excess > 0}
+        onClick={onUseText}
+      >
+        Use this text
+      </button>
+      <button type="button" className="button" onClick={onCancel}>
+        Cancel
+      </button>
+      <p className="draft-count" data-over={excess > 0 || undefined}>
+        {excess > 0
+          ? `${pluralize(count, "word")}, ${excess} over the limit of ${maxWords}`
+          : `${count} of ${pluralize(maxWords, "word")}`}
+      </p>
     </section>
   );
 }
@@ -104,9 +146,9 @@ function useDelayed(isActive: boolean, delay: number): boolean {
   return isActive && isLate;
 }
 
-function waveformMode({ phase, recording }: StudioState): WaveformMode {
+function waveformMode({ phase, recording }: StudioState): WaveformMode | null {
   if (phase === "recording") return "recording";
-  if (!recording) return "idle";
+  if (!recording) return null;
   return phase === "scoring" ? "scoring" : "reviewing";
 }
 
@@ -125,7 +167,7 @@ function RecordButton({
     record: <span className="record-dot">Record</span>,
     stop: <span className="stop-square">Stop</span>,
     scoring: <span>Scoring…</span>,
-    again: <span className="record-dot">Record again</span>,
+    again: <span className="record-dot">Read it again</span>,
   };
   const idleLabel = recording || reading ? "again" : "record";
   const current = phase === "recording" ? "stop" : phase === "scoring" ? "scoring" : idleLabel;
@@ -161,7 +203,7 @@ function Timer({ state: { phase, recording }, recorder, player }: TimerProps) {
   const elapsed = useStore(recorder.capture, ({ elapsedMs }) => formatClock(elapsedMs));
   const position = useStore(player.state, ({ positionMs }) => formatClock(positionMs));
   if (phase === "recording") return <p className="timer">{elapsed}</p>;
-  if (!recording) return <p className="timer">0:00</p>;
+  if (!recording) return null;
   return (
     <p className="timer">
       {position}/{formatClock(recording.durationMs)}
@@ -195,8 +237,9 @@ function DockNotice({ state, onScoreAgain }: DockNoticeProps) {
     const { heardWords, totalWords } = problem.heard;
     return (
       <Notice>
-        Only {heardWords} of {pluralize(totalWords, "word")} {heardWords === 1 ? "was" : "were"}{" "}
-        heard. Read the whole paragraph to get scores.
+        {totalWords === 0
+          ? "No speech was heard. Read aloud to get scores."
+          : `Only ${heardWords} of ${pluralize(totalWords, "word")} ${heardWords === 1 ? "was" : "were"} heard. Read the whole paragraph to get scores.`}
       </Notice>
     );
   }

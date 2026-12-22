@@ -1,30 +1,43 @@
-import { type MouseEvent, useEffect, useState } from "react";
-import { formatSignedTrend, scoreToBand } from "../../shared/scoring";
+import { type MouseEvent, type ReactNode, useEffect, useState } from "react";
+import { getTrapFamilyMeta, MIN_LEDGER_SAMPLES, scoreToBand } from "../../shared/scoring";
 import type {
   Accent,
-  LedgerFamilyGroup,
   LedgerPhonemeRow,
   LedgerResponse,
   PhonemeExample,
   ReadingSummary,
 } from "../../shared/types";
 import { ApiError, getLedger } from "../api";
+import { TargetNote } from "../components/BeforeYouRead";
+import { NotesSheet } from "../components/NotesSheet";
 import { ScoreBar } from "../components/Scores";
+import { ONE_COLUMN, useMediaQuery } from "../hooks/useMediaQuery";
 import { readingPath } from "../hooks/useRoute";
 import { formatDate, summarizePractice } from "../lib/format";
-import { measuredScore, orderFamilies, splitExample } from "../lib/ledger";
+import {
+  describeRecord,
+  describeTrend,
+  measuredScore,
+  orderSounds,
+  STRESS_MARK,
+  splitExample,
+} from "../lib/ledger";
+import { lessonForTarget } from "../lib/lesson";
 
 interface LedgerViewProps {
+  masthead: ReactNode;
   accent: Accent;
   isDemo: boolean;
   onNavigate: (path: string) => void;
   onDrill: (drillId: string) => void;
 }
 
-export function LedgerView({ accent, isDemo, onNavigate, onDrill }: LedgerViewProps) {
+export function LedgerView({ masthead, accent, isDemo, onNavigate, onDrill }: LedgerViewProps) {
   const [ledger, setLedger] = useState<LedgerResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const isOneColumn = useMediaQuery(ONE_COLUMN);
 
   useEffect(() => {
     let isCurrent = attempt >= 0;
@@ -47,143 +60,178 @@ export function LedgerView({ accent, isDemo, onNavigate, onDrill }: LedgerViewPr
     setAttempt((count) => count + 1);
   };
 
+  const hasReadings = ledger !== null && ledger.totalReadings > 0;
+  const rows = hasReadings ? orderSounds(ledger.families) : [];
+  const open = rows.find(({ key }) => key === chosen) ?? (isOneColumn ? undefined : rows[0]);
+  const note = open && (
+    <SoundNote
+      key={open.key}
+      row={open}
+      accent={accent}
+      onDrill={() => onDrill(open.recommendedDrillId)}
+      onClose={isOneColumn ? () => setChosen(null) : undefined}
+    />
+  );
+
   return (
-    <main className="ledger" tabIndex={-1} aria-busy={!ledger && !error}>
-      <h1 className="ledger-title">Phoneme Ledger</h1>
-      {error && (
-        <div className="notice" role="alert" data-tone="error">
-          <p>{error}</p>
-          <button type="button" className="button" onClick={retry}>
-            Try again
-          </button>
-        </div>
+    <>
+      <div className="page">
+        {masthead}
+        <main className="canvas ledger" tabIndex={-1} aria-busy={!ledger && !error}>
+          <h1 className="reading-title">Phoneme Ledger</h1>
+          {error && (
+            <div className="notice" role="alert" data-tone="error">
+              <p>{error}</p>
+              <button type="button" className="button" onClick={retry}>
+                Try again
+              </button>
+            </div>
+          )}
+          {ledger && !hasReadings && (
+            <EmptyLedger isDemo={isDemo} onOpenStudio={() => onNavigate("/")} />
+          )}
+          {hasReadings && (
+            <>
+              <p className="summary">{summarizePractice(ledger)}</p>
+              <SoundTable rows={rows} accent={accent} open={open?.key ?? null} onOpen={setChosen} />
+              <RecentReadings readings={ledger.recentReadings} onNavigate={onNavigate} />
+            </>
+          )}
+        </main>
+      </div>
+      {isOneColumn ? (
+        note && (
+          <NotesSheet
+            key={open.key}
+            label={`How to say ${open.symbol === STRESS_MARK ? "word stress" : open.symbol}`}
+          >
+            {note}
+          </NotesSheet>
+        )
+      ) : (
+        <aside className="margin" aria-label="The open sound">
+          {note}
+        </aside>
       )}
-      {ledger && ledger.totalReadings === 0 && (
-        <EmptyLedger isDemo={isDemo} onOpenStudio={() => onNavigate("/")} />
-      )}
-      {ledger && ledger.totalReadings > 0 && (
-        <>
-          <p className="ledger-summary">{summarizePractice(ledger)}</p>
-          {orderFamilies(ledger.families).map((group) => (
-            <FamilyTable key={group.family.id} group={group} accent={accent} onDrill={onDrill} />
-          ))}
-          <RecentReadings readings={ledger.recentReadings} onNavigate={onNavigate} />
-        </>
-      )}
-    </main>
+    </>
   );
 }
 
 function EmptyLedger({ isDemo, onOpenStudio }: { isDemo: boolean; onOpenStudio: () => void }) {
   return (
     <div className="ledger-empty">
-      <p>Your weak sounds will be listed here after your first reading.</p>
+      <p className="summary">Your weak sounds will be listed here after your first reading.</p>
       {isDemo && <p className="caption">Sample readings are not recorded in the ledger.</p>}
-      <button type="button" className="button" onClick={onOpenStudio}>
+      <button type="button" className="button button-primary" onClick={onOpenStudio}>
         Go to the Studio
       </button>
     </div>
   );
 }
 
-interface FamilyTableProps {
-  group: LedgerFamilyGroup;
+interface SoundNoteProps {
+  row: LedgerPhonemeRow;
   accent: Accent;
-  onDrill: (drillId: string) => void;
+  onDrill: () => void;
+  onClose?: () => void;
 }
 
-function FamilyTable({ group: { family, rows }, accent, onDrill }: FamilyTableProps) {
-  const headingId = `family-${family.id}`;
+function SoundNote({ row, accent, onDrill, onClose }: SoundNoteProps) {
+  const target = lessonForTarget(row.symbol, row.trapFamily);
+  if (!target) return null;
   return (
-    <section className="ledger-family">
-      <h2 id={headingId}>{family.name}</h2>
-      <table className="sounds" aria-labelledby={headingId}>
-        <colgroup>
-          <col className="col-sound" />
-          <col className="col-examples" />
-          <col />
-          <col className="col-score" />
-          <col className="col-trend" />
-          <col className="col-samples" />
-          <col className="col-action" />
-        </colgroup>
-        <thead>
-          <tr>
-            <th scope="col">Sound</th>
-            <th scope="col" className="cell-examples">
-              As in
-            </th>
-            <th scope="col" colSpan={2}>
-              Score
-            </th>
-            <th scope="col" className="cell-number">
-              Trend
-            </th>
-            <th scope="col" className="cell-number">
-              Samples
-            </th>
-            <th scope="col">
-              <span className="sr-only">Practice</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <SoundRow key={row.key} row={row} accent={accent} onDrill={onDrill} />
-          ))}
-        </tbody>
-      </table>
-    </section>
+    <TargetNote target={target} accent={accent} foot={describeRecord(row)} onClose={onClose}>
+      <button
+        type="button"
+        className="coral-button"
+        aria-label={`Drill it: ${getTrapFamilyMeta(row.trapFamily).name}, ${row.symbol}`}
+        onClick={onDrill}
+      >
+        Drill it
+      </button>
+    </TargetNote>
+  );
+}
+
+interface SoundTableProps {
+  rows: readonly LedgerPhonemeRow[];
+  accent: Accent;
+  open: string | null;
+  onOpen: (key: string) => void;
+}
+
+function SoundTable({ rows, accent, open, onOpen }: SoundTableProps) {
+  return (
+    <table className="sounds">
+      <caption className="sr-only">Your sounds, the weakest first</caption>
+      <thead className="sr-only">
+        <tr>
+          <th scope="col">Sound</th>
+          <th scope="col">Family and examples</th>
+          <th scope="col">Score</th>
+          <th scope="col">Trend</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((row) => (
+          <SoundRow
+            key={row.key}
+            row={row}
+            accent={accent}
+            isOpen={row.key === open}
+            onOpen={() => onOpen(row.key)}
+          />
+        ))}
+      </tbody>
+    </table>
   );
 }
 
 interface SoundRowProps {
   row: LedgerPhonemeRow;
   accent: Accent;
-  onDrill: (drillId: string) => void;
+  isOpen: boolean;
+  onOpen: () => void;
 }
 
-function SoundRow({ row, accent, onDrill }: SoundRowProps) {
+function SoundRow({ row, accent, isOpen, onOpen }: SoundRowProps) {
   const average = measuredScore(row);
   const score = average === null ? null : Math.round(average);
-  const examples = <Examples examples={row.examples} accent={accent} />;
-
   return (
-    <tr data-band={score === null ? undefined : scoreToBand(score)}>
-      <th scope="row" className="cell-sound">
-        <span className="ledger-phoneme">{row.symbol}</span>
-        <span className="stacked-examples">{examples}</span>
-      </th>
-      <td className="cell-examples">{examples}</td>
-      {score === null ? (
-        <td className="cell-unscored" colSpan={2}>
-          Not enough readings yet
-        </td>
-      ) : (
-        <>
-          <td className="cell-bar">
-            <ScoreBar score={score} />
-          </td>
-          <td className="cell-score score">{score}</td>
-        </>
-      )}
-      <td className="cell-trend cell-number score" data-label="Trend">
-        {score !== null && row.trend !== null && formatSignedTrend(row.trend)}
-      </td>
-      <td className="cell-samples cell-number score" data-label="Samples">
-        {row.sampleCount}
-      </td>
-      <td className="cell-action">
-        <button
-          type="button"
-          className="button"
-          aria-label={`Drill this sound: ${row.symbol}`}
-          onClick={() => onDrill(row.recommendedDrillId)}
-        >
-          Drill this sound
+    <tr data-band={score === null ? undefined : scoreToBand(score)} data-open={isOpen || undefined}>
+      <th scope="row">
+        <button type="button" className="sound-button ipa" aria-pressed={isOpen} onClick={onOpen}>
+          {row.symbol === STRESS_MARK ? <StressIcon /> : row.symbol}
         </button>
+      </th>
+      <td className="cell-family">
+        <strong>{getTrapFamilyMeta(row.trapFamily).name}</strong>
+        <Examples examples={row.examples} accent={accent} />
       </td>
+      <td className="cell-score">
+        {score === null ? (
+          <span className="unscored">
+            {row.sampleCount} of {MIN_LEDGER_SAMPLES} samples needed
+          </span>
+        ) : (
+          <>
+            <span className="score">{score}</span>
+            <ScoreBar score={score} />
+          </>
+        )}
+      </td>
+      <td className="cell-trend">{score !== null && describeTrend(row)}</td>
     </tr>
+  );
+}
+
+function StressIcon() {
+  return (
+    <svg width="30" height="30" viewBox="0 0 30 30" fill="currentColor" role="img">
+      <title>Word stress</title>
+      <rect x="2" y="17" width="9" height="11" rx="3" />
+      <rect x="14" y="3" width="14" height="25" rx="4" />
+    </svg>
   );
 }
 
@@ -195,7 +243,7 @@ function Examples({ examples, accent }: { examples: readonly PhonemeExample[]; a
         return (
           <span key={example.word} lang={accent}>
             {before}
-            <strong>{spelling}</strong>
+            <b>{spelling}</b>
             {after}
           </span>
         );
@@ -218,37 +266,22 @@ function RecentReadings({ readings, onNavigate }: RecentReadingsProps) {
 
   if (readings.length === 0) return null;
   return (
-    <section className="ledger-family">
+    <section className="recent">
       <h2 id="recent-readings">Recent readings</h2>
-      <table className="recent" aria-labelledby="recent-readings">
+      <table aria-labelledby="recent-readings">
         <thead>
           <tr>
-            <th scope="col" className="col-date">
-              Date
-            </th>
-            <th scope="col">Title</th>
-            <th scope="col" className="col-accent">
-              Accent
-            </th>
-            <th scope="col" className="col-quartet">
-              Accuracy
-            </th>
-            <th scope="col" className="col-quartet">
-              Fluency
-            </th>
-            <th scope="col" className="col-completeness">
-              Completeness
-            </th>
-            <th scope="col" className="col-quartet">
-              Prosody
-            </th>
+            <th scope="col">Text</th>
+            <th scope="col">Accuracy</th>
+            <th scope="col">Fluency</th>
+            <th scope="col">Complete</th>
+            <th scope="col">Prosody</th>
           </tr>
         </thead>
         <tbody>
           {readings.map(({ id, createdAt, title, accent, scores }) => (
             <tr key={id}>
-              <td className="cell-date">{formatDate(createdAt)}</td>
-              <th scope="row" className="cell-title">
+              <th scope="row">
                 <a
                   href={readingPath(id)}
                   lang={accent}
@@ -256,11 +289,13 @@ function RecentReadings({ readings, onNavigate }: RecentReadingsProps) {
                 >
                   {title}
                 </a>
+                <span className="reading-date">
+                  {formatDate(createdAt)}, {accent === "en-GB" ? "British" : "American"}
+                </span>
               </th>
-              <td className="cell-accent">{accent}</td>
               <QuartetCell label="Accuracy" score={scores.accuracy} />
               <QuartetCell label="Fluency" score={scores.fluency} />
-              <QuartetCell label="Completeness" score={scores.completeness} />
+              <QuartetCell label="Complete" score={scores.completeness} />
               <QuartetCell label="Prosody" score={scores.prosody} />
             </tr>
           ))}
@@ -272,8 +307,15 @@ function RecentReadings({ readings, onNavigate }: RecentReadingsProps) {
 
 function QuartetCell({ label, score }: { label: string; score: number | null }) {
   return (
-    <td className="cell-quartet score" data-label={label}>
-      {score === null ? <span className="unscored">Not scored</span> : Math.round(score)}
+    <td data-label={label}>
+      {score === null ? (
+        <span className="unscored">
+          <span aria-hidden="true">–</span>
+          <span className="sr-only">Not scored</span>
+        </span>
+      ) : (
+        Math.round(score)
+      )}
     </td>
   );
 }

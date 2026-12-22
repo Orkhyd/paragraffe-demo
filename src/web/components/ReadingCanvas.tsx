@@ -2,17 +2,9 @@ import type { CSSProperties, KeyboardEvent } from "react";
 import { useEffect, useRef } from "react";
 import type { ReadingResult, WordAssessment } from "../../shared/types";
 import type { Player } from "../audio/player";
-import {
-  describeWord,
-  glossedWords,
-  glossParts,
-  type IpaDisplay,
-  isMarked,
-  layoutReading,
-  type Piece,
-  penPositions,
-} from "../lib/reading";
+import { describeWord, isMarked, layoutReading, type Piece, penPositions } from "../lib/reading";
 import { useStore } from "../lib/store";
+import { Transcription } from "./Ipa";
 
 const BREAKS_INSIDE = /[-–—/]/;
 const LONGEST_UNBROKEN_TOKEN = 28;
@@ -48,7 +40,7 @@ export function PlainParagraph({ paragraph, lang }: { paragraph: string; lang: s
 
 interface MarkedParagraphProps {
   reading: ReadingResult;
-  display: IpaDisplay;
+  hasIpa: boolean;
   selected: number | null;
   tabStop: number;
   player: Player;
@@ -64,7 +56,7 @@ export function focusWord(index: number) {
 
 export function MarkedParagraph({
   reading,
-  display,
+  hasIpa,
   selected,
   tabStop,
   player,
@@ -74,7 +66,6 @@ export function MarkedParagraph({
   const playingIndex = useStore(player.state, ({ wordIndex }) => wordIndex);
   const paragraphRef = useRef<HTMLParagraphElement>(null);
   const { accent, paragraph, words } = reading;
-  const glossed = glossedWords(words, display);
   const pen = penPositions(words);
   const tokens = layoutReading(paragraph, words).map((pieces, position) => ({ pieces, position }));
 
@@ -108,7 +99,7 @@ export function MarkedParagraph({
                 index={piece.wordIndex}
                 word={word}
                 text={piece.text}
-                hasGloss={glossed.has(piece.wordIndex)}
+                hasGloss={hasIpa && word.ipa !== ""}
                 penPosition={pen.get(piece.wordIndex)}
                 isSelected={piece.wordIndex === selected}
                 isPlaying={piece.wordIndex === playingIndex}
@@ -167,19 +158,12 @@ function Word({
       onKeyDown={(event) => onKeyDown(event, index)}
       onFocus={() => onFocusWord(index)}
     >
-      {text}
-      {hasGloss && <Gloss word={word} />}
-    </button>
-  );
-}
-
-function Gloss({ word }: { word: WordAssessment }) {
-  const parts = glossParts(word).map((part, position) => ({ ...part, position }));
-  return (
-    <span className="gloss" aria-hidden="true">
-      {parts.map(({ text, failed, position }) =>
-        failed ? <b key={position}>{text}</b> : <span key={position}>{text}</span>,
+      <span className="word-text">{text}</span>
+      {hasGloss && (
+        <span className="gloss ipa" aria-hidden="true">
+          <Transcription word={word} />
+        </span>
       )}
-    </span>
+    </button>
   );
 }

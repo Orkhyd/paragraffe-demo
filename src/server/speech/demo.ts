@@ -159,6 +159,19 @@ function pickOmission(candidates: readonly Candidate[], random: Random): number 
   return options[Math.floor(random("omission") * options.length)] ?? -1;
 }
 
+const OPEN_DEMO_PARAGRAPH =
+  "This morning I thought the weather would hold, so I walked along the hill and watched three ships leave the harbor through the cold mist.";
+
+export function assessOpenDemo(accent: Accent, durationMs: number): SpeechAssessment {
+  const base = assessDemo(OPEN_DEMO_PARAGRAPH, accent, durationMs);
+  return {
+    paragraph: OPEN_DEMO_PARAGRAPH,
+    words: base.words,
+    scores: { ...base.scores, completeness: null },
+    tooLittleSpeech: null,
+  };
+}
+
 export function assessDemo(
   paragraph: string,
   accent: Accent,

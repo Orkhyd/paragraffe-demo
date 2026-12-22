@@ -1,4 +1,4 @@
-import type { PhonemeAssessment, TrapFamilyId } from "../../shared/types";
+import type { TrapFamilyId } from "../../shared/types";
 import { pastEndingOf } from "../speech/lexicon";
 import { isVowel, stressedVowelIndex, syllableCount } from "../speech/phonology";
 
@@ -30,15 +30,4 @@ export function isStressTrap(ipa: string, symbols: readonly string[], index: num
   if (!symbol || syllables < 2 || !isVowel(symbol) || FAMILY_BY_SYMBOL[symbol]) return false;
   if (symbol === "ə") return true;
   return syllables > 2 && stressedVowelIndex(ipa, symbols) === index;
-}
-
-export function weakestPhonemeIndex(phonemes: readonly PhonemeAssessment[]): number {
-  let weakest = -1;
-  for (const [index, { score, trapFamily }] of phonemes.entries()) {
-    const current = phonemes[weakest];
-    const isWeaker = !current || score < current.score;
-    const isTrapTie = current?.score === score && !current.trapFamily && trapFamily !== null;
-    if (isWeaker || isTrapTie) weakest = index;
-  }
-  return weakest;
 }
